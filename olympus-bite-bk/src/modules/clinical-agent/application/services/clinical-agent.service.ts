@@ -111,7 +111,7 @@ export class ClinicalAgentService implements OnModuleInit {
       this.mimoBaseUrl = clean(process.env.MIMO_BASE_URL);
     }
     this.logger.log(
-      `🚀 Director Clínico: ${this.geminiKeys.length} clave(s) Gemini${this.mimoApiKey ? ' + MiMo de respaldo' : ''}`,
+      `🚀 Director Clínico: ${this.mimoApiKey ? 'MiMo como primario (' + MIMO_MODELS.join(', ') + ')' : 'Sin MiMo'} + ${this.geminiKeys.length} clave(s) Gemini de respaldo`,
     );
   }
 
@@ -567,22 +567,22 @@ ${summary}
 
   private attempts(): Attempt[] {
     const list: Attempt[] = [];
-    // Por modelo y luego por clave: si la cuota de un modelo se agota en una
-    // clave se prueba el mismo modelo en la otra antes de bajar de calidad.
+    // 1. PRIMARIO: Xiaomi MiMo (alta velocidad y sin cuotas gratuitas saturadas)
+    if (this.mimoApiKey) {
+      for (const model of MIMO_MODELS) {
+        list.push({ kind: 'mimo', model, label: `MiMo ${model} (Primario)` });
+      }
+    }
+    // 2. RESPALDO: Google Gemini (por si MiMo falla o no está disponible)
     for (const model of GEMINI_MODELS) {
       this.geminiKeys.forEach((key, k) =>
         list.push({
           kind: 'gemini',
           key,
           model,
-          label: `${model} (clave #${k + 1})`,
+          label: `${model} (Gemini respaldo #${k + 1})`,
         }),
       );
-    }
-    if (this.mimoApiKey) {
-      for (const model of MIMO_MODELS) {
-        list.push({ kind: 'mimo', model, label: `MiMo ${model}` });
-      }
     }
     return list;
   }

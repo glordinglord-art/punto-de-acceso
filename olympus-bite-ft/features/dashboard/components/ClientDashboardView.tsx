@@ -805,7 +805,7 @@ export function ClientDashboardView() {
         isOpen={showScannerModal}
         onClose={() => setShowScannerModal(false)}
         title="Escanear Alimento con IA"
-        description="Reconocimiento fotográfico con Gemini 2.5 Flash & MiMo"
+        description="Reconocimiento fotográfico inteligente con Xiaomi MiMo de alta velocidad"
         size="lg"
       >
         {user && (

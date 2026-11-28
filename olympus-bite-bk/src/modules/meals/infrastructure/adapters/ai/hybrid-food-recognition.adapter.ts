@@ -13,7 +13,7 @@ export class HybridFoodRecognitionAdapter
   implements FoodRecognitionPort, OnModuleInit
 {
   private readonly logger = new Logger(HybridFoodRecognitionAdapter.name);
-  private primaryProvider: string = 'gemini';
+  private primaryProvider: string = 'mimo';
 
   constructor(
     private readonly geminiAdapter: GeminiFoodRecognitionAdapter,
@@ -21,12 +21,12 @@ export class HybridFoodRecognitionAdapter
   ) {}
 
   onModuleInit() {
-    const provider = process.env.PRIMARY_FOOD_RECOGNITION_PROVIDER || 'gemini';
+    const provider = process.env.PRIMARY_FOOD_RECOGNITION_PROVIDER || 'mimo';
     if (provider === 'gemini' || provider === 'mimo') {
       this.primaryProvider = provider;
     }
     this.logger.log(
-      `🔄 HybridFoodRecognition inicializado. Primario: ${this.primaryProvider === 'gemini' ? 'Gemini' : 'MiMo'} | Respaldo: ${this.primaryProvider === 'gemini' ? 'MiMo' : 'Gemini'}`,
+      `🔄 HybridFoodRecognition inicializado. Primario: ${this.primaryProvider === 'mimo' ? 'MiMo' : 'Gemini'} | Respaldo: ${this.primaryProvider === 'mimo' ? 'Gemini' : 'MiMo'}`,
     );
   }
 

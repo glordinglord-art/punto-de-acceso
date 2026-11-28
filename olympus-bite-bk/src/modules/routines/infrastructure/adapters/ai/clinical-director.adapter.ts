@@ -17,6 +17,8 @@ export class ClinicalDirectorAdapter
 {
   private readonly logger = new Logger(ClinicalDirectorAdapter.name);
   private genAI: GoogleGenerativeAI | null = null;
+  private mimoApiKey: string | null = null;
+  private mimoBaseUrl = 'https://api.xiaomimimo.com/v1';
 
   /** Del mas capaz al mas rapido; si uno esta saturado se prueba el siguiente. */
   private static readonly MODELS = [
@@ -26,6 +28,11 @@ export class ClinicalDirectorAdapter
   ];
 
   onModuleInit() {
+    this.mimoApiKey = (process.env.MIMO_API_KEY || '').trim().replace(/^["']|["']$/g, '') || null;
+    if (process.env.MIMO_BASE_URL) {
+      this.mimoBaseUrl = process.env.MIMO_BASE_URL.trim().replace(/^["']|["']$/g, '');
+    }
+
     const apiKey = (
       process.env.GEMINI_BACKUP_API_KEY ||
       process.env.GEMINI_API_KEY ||
@@ -33,14 +40,12 @@ export class ClinicalDirectorAdapter
     )
       .trim()
       .replace(/^["']|["']$/g, '');
-    if (!apiKey) {
-      this.logger.warn(
-        '⚠️ GEMINI_API_KEY no configurada. El ajuste biomecánico IA no estará disponible.',
-      );
-      return;
+    if (apiKey) {
+      this.genAI = new GoogleGenerativeAI(apiKey);
     }
-    this.genAI = new GoogleGenerativeAI(apiKey);
-    this.logger.log('✅ Ajuste biomecánico IA conectado a Gemini');
+    this.logger.log(
+      `✅ Ajuste biomecánico IA conectado: ${this.mimoApiKey ? 'MiMo como primario' : 'Sin MiMo'} + ${this.genAI ? 'Gemini de respaldo' : 'Sin Gemini'}`,
+    );
   }
 
   async proposeAdjustment(
@@ -57,7 +62,7 @@ export class ClinicalDirectorAdapter
       coachNote,
     } = context;
 
-    if (!this.genAI) {
+    if (!this.genAI && !this.mimoApiKey) {
       throw new ServiceUnavailableException(
         'El ajuste biomecánico IA no está configurado en el servidor.',
       );
@@ -122,9 +127,89 @@ Proporciona la sustitución biomecánica inmediata en formato JSON.
 `;
 
     let lastError = '';
-    for (const modelName of ClinicalDirectorAdapter.MODELS) {
-      try {
-        const model = this.genAI.getGenerativeModel(
+
+    // 1. PRIMARIO: Xiaomi MiMo
+    if (this.mimoApiKey) {
+      for (const mimoModel of ['mimo-v2.5', 'mimo-v2.5-pro']) {
+        try {
+          const response = await fetch(`${this.mimoBaseUrl}/chat/completions`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${this.mimoApiKey}`,
+            },
+            body: JSON.stringify({
+              model: mimoModel,
+              temperature: 0.3,
+              messages: [
+                { role: 'system', content: systemPrompt },
+                { role: 'user', content: userPrompt },
+              ],
+            }),
+            signal: AbortSignal.timeout(20000),
+          });
+
+          if (response.ok) {
+            const data = await response.json();
+            const rawText = data?.choices?.[0]?.message?.content || '';
+            const cleaned = rawText
+              .replace(/^```json\s*/i, '')
+              .replace(/^```\s*/i, '')
+              .replace(/```$/i, '')
+              .trim();
+            const parsed = JSON.parse(cleaned) as {
+              replacementExercise?: Record<string, unknown>;
+              clinicalRationale?: string;
+            };
+            const proposed = parsed.replacementExercise ?? {};
+            const name =
+              typeof proposed.name === 'string' ? proposed.name.trim() : '';
+            if (name) {
+              this.logger.log(
+                `✅ Ajuste biomecánico generado con Xiaomi MiMo (${mimoModel}) [PRIMARIO]`,
+              );
+              return {
+                targetExerciseId: currentExercise.id,
+                targetExerciseName: currentExercise.name,
+                replacementExercise: {
+                  name,
+                  muscleGroup:
+                    typeof proposed.muscleGroup === 'string'
+                      ? proposed.muscleGroup
+                      : currentExercise.muscleGroup,
+                  sets:
+                    parseInt(String(proposed.sets), 10) || currentExercise.sets || 4,
+                  reps:
+                    typeof proposed.reps === 'string' ||
+                    typeof proposed.reps === 'number'
+                      ? String(proposed.reps)
+                      : currentExercise.reps || '10-12',
+                  restSeconds: parseInt(String(proposed.restSeconds), 10) || 90,
+                  observations:
+                    typeof proposed.observations === 'string'
+                      ? proposed.observations
+                      : '',
+                  intensity:
+                    typeof proposed.intensity === 'string'
+                      ? proposed.intensity
+                      : currentExercise.intensity || 'medium',
+                },
+                clinicalRationale: parsed.clinicalRationale || '',
+              };
+            }
+          }
+        } catch (mimoErr: any) {
+          lastError = mimoErr?.message || String(mimoErr);
+          this.logger.warn(`⚠️ MiMo (${mimoModel}) falló en ajuste biomecánico: ${lastError}`);
+        }
+      }
+    }
+
+    // 2. RESPALDO: Google Gemini
+    if (this.genAI) {
+      for (const modelName of ClinicalDirectorAdapter.MODELS) {
+        try {
+          const model = this.genAI.getGenerativeModel(
           {
             model: modelName,
             generationConfig: { responseMimeType: 'application/json' },
@@ -187,6 +272,7 @@ Proporciona la sustitución biomecánica inmediata en formato JSON.
         );
       }
     }
+  }
 
     throw new ServiceUnavailableException(
       'La IA no pudo generar la sustitución en este momento. Inténtalo de nuevo en unos segundos.',

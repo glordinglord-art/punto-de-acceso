@@ -172,7 +172,63 @@ Usa siempre un lenguaje cercano, muy fácil de entender, sin tecnicismos confuso
       parts: [{ text: msg.content }],
     }));
 
-    // 1. Cascada Multi-Modelo por todas las llaves de Gemini
+    // 1. INTENTO PRIMARIO: Xiaomi MiMo (más rápido, sin saturación de cuota)
+    if (this.mimoApiKey) {
+      for (const mimoModel of ['mimo-v2.5', 'mimo-v2.5-pro']) {
+        try {
+          const messages = [
+            {
+              role: 'system',
+              content:
+                systemInstruction +
+                '\n\nCONTEXTO NUTRICIONAL DEL USUARIO:\n' +
+                (userContextString || 'Ningún dato específico configurado.'),
+            },
+            ...history.map((h) => ({
+              role: h.role === 'ai' ? ('assistant' as const) : ('user' as const),
+              content: h.content,
+            })),
+            { role: 'user' as const, content: promptStr },
+          ];
+
+          const response = await fetch(`${this.mimoBaseUrl}/chat/completions`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${this.mimoApiKey}`,
+            },
+            body: JSON.stringify({
+              model: mimoModel,
+              messages,
+              temperature: 0.6,
+            }),
+            signal: AbortSignal.timeout(15000),
+          });
+
+          if (response.ok) {
+            const data = await response.json();
+            const content = data?.choices?.[0]?.message?.content;
+            if (content) {
+              this.logger.log(
+                `✅ Recomendación dietética generada exitosamente con Xiaomi MiMo (${mimoModel}) [PRIMARIO]`,
+              );
+              return content;
+            }
+          } else {
+            this.logger.warn(
+              `⚠️ MiMo (${mimoModel}) respondió status ${response.status}`,
+            );
+          }
+        } catch (mimoErr: any) {
+          this.logger.warn(
+            `⚠️ Xiaomi MiMo (${mimoModel}) falló (${mimoErr?.message || mimoErr}). Conmutando...`,
+          );
+        }
+      }
+      this.logger.log('🔄 Conmutando a Gemini como respaldo para recomendación dietética...');
+    }
+
+    // 2. RESPALDO: Cascada Multi-Modelo por todas las llaves de Gemini
     for (let k = 0; k < this.geminiKeys.length; k++) {
       const key = this.geminiKeys[k];
       const keyShort = `...${key.slice(-4)}`;
@@ -223,7 +279,7 @@ Usa siempre un lenguaje cercano, muy fácil de entender, sin tecnicismos confuso
           const reply = result.response.text();
           if (reply) {
             this.logger.log(
-              `✅ Recomendación dietética generada exitosamente con [${modelName}] (Clave #${k + 1} ${keyShort})`,
+              `✅ Recomendación dietética generada exitosamente con [${modelName}] (Clave #${k + 1} ${keyShort}) [RESPALDO]`,
             );
             return reply;
           }
@@ -233,55 +289,6 @@ Usa siempre un lenguaje cercano, muy fácil de entender, sin tecnicismos confuso
             `⚠️ [${modelName}] en Clave #${k + 1} (${keyShort}) falló (${errMsg.slice(0, 80)}). Conmutando...`,
           );
         }
-      }
-    }
-
-    // Failover a Xiaomi MiMo v2.5
-    if (this.mimoApiKey) {
-      try {
-        const messages = [
-          {
-            role: 'system',
-            content:
-              systemInstruction +
-              '\n\nCONTEXTO NUTRICIONAL DEL USUARIO:\n' +
-              (userContextString || 'Ningún dato específico configurado.'),
-          },
-          ...history.map((h) => ({
-            role: h.role === 'ai' ? ('assistant' as const) : ('user' as const),
-            content: h.content,
-          })),
-          { role: 'user' as const, content: promptStr },
-        ];
-
-        const response = await fetch(`${this.mimoBaseUrl}/chat/completions`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${this.mimoApiKey}`,
-          },
-          body: JSON.stringify({
-            model: 'mimo-v2.5',
-            messages,
-            temperature: 0.6,
-          }),
-        });
-
-        if (response.ok) {
-          const data = await response.json();
-          const content = data?.choices?.[0]?.message?.content;
-          if (content) {
-            this.logger.log(
-              '✅ Recomendación dietética generada exitosamente con Xiaomi MiMo v2.5',
-            );
-            return content;
-          }
-        }
-      } catch (mimoErr) {
-        this.logger.error(
-          '❌ Xiaomi MiMo también falló para recomendación dietética:',
-          mimoErr,
-        );
       }
     }
 
