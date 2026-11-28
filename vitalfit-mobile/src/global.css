@@ -1,0 +1,78 @@
+:root {
+  --color-primary: #059669;
+  --color-primary-hover: #047857;
+  --color-accent: #EA580C;
+  --color-background: #ECFDF5;
+  --color-foreground: #0F172A;
+  --color-card: #FFFFFF;
+  --color-muted: #F0F8F6;
+  --color-muted-foreground: #475569;
+  --color-border: #E1F2ED;
+  --color-destructive: #DC2626;
+  --color-ring: #059669;
+
+  --font-display: 'Barlow Condensed', ui-sans-serif, system-ui, sans-serif;
+  --font-sans: 'Barlow', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  --space-xs: 4px;
+  --space-sm: 8px;
+  --space-md: 16px;
+  --space-lg: 24px;
+  --space-xl: 32px;
+  --space-2xl: 48px;
+  --space-3xl: 64px;
+}
+
+html,
+body {
+  background-color: var(--color-background);
+  color: var(--color-foreground);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* Interactive cursor & smooth 150-200ms flat-design transitions (MASTER.md) */
+[role='button'],
+[role='tab'],
+[role='link'],
+a,
+button,
+[tabindex='0'] {
+  cursor: pointer;
+  transition:
+    opacity 180ms ease,
+    background-color 180ms ease,
+    border-color 180ms ease,
+    box-shadow 180ms ease,
+    transform 180ms ease;
+}
+
+[aria-disabled='true'],
+button:disabled {
+  cursor: not-allowed;
+}
+
+/* Crisp WCAG keyboard focus ring replacing default black browser outline */
+:focus-visible {
+  outline: 2px solid var(--color-ring);
+  outline-offset: 2px;
+}
+
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible {
+  outline: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

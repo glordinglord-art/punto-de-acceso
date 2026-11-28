@@ -1,0 +1,232 @@
+.shell {
+  --vf-bg: #ECFDF5;
+  --vf-nav-bg: #FFFFFF;
+  --vf-nav-border: #E1F2ED;
+  --vf-nav-hover: #F0F8F6;
+  --vf-nav-active-bg: #D1FAE5;
+  --vf-nav-active-fg: #065F46;
+  --vf-nav-inactive-fg: #475569;
+  --vf-brand-fg: #0F172A;
+  --vf-brand-muted: #475569;
+  --vf-ring: #059669;
+  --vf-primary-badge: #059669;
+
+  display: flex;
+  flex-direction: column;
+  min-height: 100dvh;
+  width: 100%;
+  background-color: var(--vf-bg);
+}
+
+.shell[data-theme='dark'] {
+  --vf-bg: #091210;
+  --vf-nav-bg: #0D1714;
+  --vf-nav-border: #1E332D;
+  --vf-nav-hover: #182924;
+  --vf-nav-active-bg: #064E3B;
+  --vf-nav-active-fg: #6EE7B7;
+  --vf-nav-inactive-fg: #94A3B8;
+  --vf-brand-fg: #F8FAFC;
+  --vf-brand-muted: #94A3B8;
+  --vf-ring: #10B981;
+  --vf-primary-badge: #10B981;
+}
+
+.navRail {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 40;
+  height: calc(64px + env(safe-area-inset-bottom, 0px));
+  padding: 6px 8px calc(6px + env(safe-area-inset-bottom, 0px));
+  background-color: var(--vf-nav-bg);
+  border-top: 1px solid var(--vf-nav-border);
+  box-sizing: border-box;
+}
+
+.brandHeader {
+  display: none;
+}
+
+.nav {
+  width: 100%;
+  height: 100%;
+}
+
+.navList {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-around;
+  gap: 4px;
+  height: 100%;
+}
+
+.navLink {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 6px 4px;
+  border-radius: 12px;
+  text-decoration: none;
+  color: var(--vf-nav-inactive-fg);
+  background-color: transparent;
+  cursor: pointer;
+  user-select: none;
+  transition: background-color 180ms ease, color 180ms ease;
+}
+
+.navLink:hover {
+  background-color: var(--vf-nav-hover);
+}
+
+.navLinkActive {
+  background-color: var(--vf-nav-active-bg);
+  color: var(--vf-nav-active-fg);
+}
+
+.navLinkActive:hover {
+  background-color: var(--vf-nav-active-bg);
+}
+
+.navLink:focus-visible {
+  outline: 2px solid var(--vf-ring);
+  outline-offset: 2px;
+}
+
+.navLabel {
+  font-family: var(--font-sans, 'Barlow', -apple-system, BlinkMacSystemFont, sans-serif);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 14px;
+  letter-spacing: 0.1px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+.main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  padding-bottom: calc(68px + env(safe-area-inset-bottom, 0px));
+}
+
+.authMain {
+  flex: 1;
+  min-width: 0;
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+}
+
+@media (min-width: 768px) {
+  .shell {
+    flex-direction: row;
+    align-items: stretch;
+  }
+
+  .navRail {
+    position: sticky;
+    top: 0;
+    left: auto;
+    right: auto;
+    bottom: auto;
+    width: 232px;
+    flex-shrink: 0;
+    height: 100dvh;
+    padding: 20px 14px;
+    border-top: none;
+    border-right: 1px solid var(--vf-nav-border);
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+  }
+
+  .brandHeader {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 10px;
+    padding: 4px 8px 14px;
+    border-bottom: 1px solid var(--vf-nav-border);
+  }
+
+  .brandIcon {
+    width: 34px;
+    height: 34px;
+    border-radius: 10px;
+    background-color: var(--vf-primary-badge);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+
+  .brandTextCol {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+
+  .brandTitle {
+    font-family: var(--font-display, 'Barlow Condensed', sans-serif);
+    font-size: 20px;
+    font-weight: 700;
+    line-height: 22px;
+    letter-spacing: 0.3px;
+    color: var(--vf-brand-fg);
+  }
+
+  .brandSubtitle {
+    font-family: var(--font-sans, 'Barlow', sans-serif);
+    font-size: 11px;
+    font-weight: 500;
+    line-height: 14px;
+    color: var(--vf-brand-muted);
+  }
+
+  .nav {
+    height: auto;
+  }
+
+  .navList {
+    flex-direction: column;
+    align-items: stretch;
+    justify-content: flex-start;
+    gap: 6px;
+    height: auto;
+  }
+
+  .navLink {
+    flex: 0 0 auto;
+    flex-direction: row;
+    justify-content: flex-start;
+    gap: 12px;
+    padding: 11px 14px;
+  }
+
+  .navLabel {
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 18px;
+  }
+
+  .main {
+    padding-bottom: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .navLink {
+    transition: none;
+  }
+}

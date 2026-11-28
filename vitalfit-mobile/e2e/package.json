@@ -1,0 +1,13 @@
+{
+  "name": "vitalfit-e2e",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node runner.mjs --start-server --port 8083 --out ./artifacts",
+    "test:boot": "node runner.mjs --start-server --port 8083 --tier 1 --feature T1-NAV --out ./artifacts",
+    "screenshots": "node runner.mjs --start-server --port 8083 --screenshots-only --out ./artifacts"
+  },
+  "dependencies": {
+    "playwright-core": "^1.50.0"
+  }
+}
