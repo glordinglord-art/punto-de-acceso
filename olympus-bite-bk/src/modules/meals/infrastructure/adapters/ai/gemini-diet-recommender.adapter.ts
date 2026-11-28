@@ -174,7 +174,7 @@ Usa siempre un lenguaje cercano, muy fácil de entender, sin tecnicismos confuso
 
     // 1. INTENTO PRIMARIO: Xiaomi MiMo (más rápido, sin saturación de cuota)
     if (this.mimoApiKey) {
-      for (const mimoModel of ['mimo-v2.5', 'mimo-v2.5-pro']) {
+      for (const mimoModel of ['mimo-v2.6-pro-ultraspeed', 'mimo-v2.6-pro', 'mimo-v2.6-flash']) {
         try {
           const messages = [
             {

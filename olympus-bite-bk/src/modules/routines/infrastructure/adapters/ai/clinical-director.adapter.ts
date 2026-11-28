@@ -130,7 +130,7 @@ Proporciona la sustitución biomecánica inmediata en formato JSON.
 
     // 1. PRIMARIO: Xiaomi MiMo
     if (this.mimoApiKey) {
-      for (const mimoModel of ['mimo-v2.5', 'mimo-v2.5-pro']) {
+      for (const mimoModel of ['mimo-v2.6-pro-ultraspeed', 'mimo-v2.6-pro', 'mimo-v2.6-flash']) {
         try {
           const response = await fetch(`${this.mimoBaseUrl}/chat/completions`, {
             method: 'POST',

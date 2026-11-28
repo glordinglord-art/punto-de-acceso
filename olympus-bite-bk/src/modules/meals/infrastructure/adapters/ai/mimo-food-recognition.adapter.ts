@@ -18,8 +18,12 @@ export class MimoFoodRecognitionAdapter
   private apiKey: string | null = null;
   private baseUrl: string = 'https://api.xiaomimimo.com/v1';
 
-  // Modelos a intentar en orden de preferencia
-  private static readonly MODELS = ['mimo-v2.5', 'mimo-v2-omni'];
+  // Modelos a intentar en orden de preferencia (MiMo v2.6 oficiales de Xiaomi)
+  private static readonly MODELS = [
+    'mimo-v2.6-pro-ultraspeed',
+    'mimo-v2.6-pro',
+    'mimo-v2.6-flash',
+  ];
 
   onModuleInit() {
     this.apiKey = process.env.MIMO_API_KEY || null;

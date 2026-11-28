@@ -58,17 +58,17 @@ export interface GeneratedReply {
  * dejando al coach sin respuesta. Los lite quedan de ultimo respaldo.
  */
 const GEMINI_MODELS = [
-  'gemini-3.6-flash',
-  'gemini-3.5-flash',
   'gemini-2.5-flash',
-  'gemini-3.7-flash',
-  'gemini-3.8-flash',
-  'gemini-3.5-flash-lite',
-  'gemini-3.1-flash-lite',
   'gemini-2.5-flash-lite',
+  'gemini-1.5-flash',
+  'gemini-1.5-pro',
 ];
 
-const MIMO_MODELS = ['mimo-v2.5-pro', 'mimo-v2.5'];
+const MIMO_MODELS = [
+  'mimo-v2.6-pro-ultraspeed',
+  'mimo-v2.6-pro',
+  'mimo-v2.6-flash',
+];
 
 /**
  * Tiempo total para responder. Antes cada intento tenia 6 s: una rutina
