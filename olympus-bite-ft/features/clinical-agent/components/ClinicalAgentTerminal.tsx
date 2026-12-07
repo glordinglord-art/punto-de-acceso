@@ -29,7 +29,7 @@ interface ClinicalAgentTerminalProps {
 
 const QUICK_PROMPTS = [
   '⚡ Créame y asígname en la base de datos una rutina activa de 4 días (Zona MAV + Jerarquía Híbrida)',
-  '🗺️ Diseña y guarda mi Mapa del Macrociclo de 120 Días (3 Mesociclos) en mi Ficha Técnica',
+  '🗺️ Diseña y guarda mi Mapa del Macrociclo de 90 Días (3 Mesociclos) en mi Ficha Técnica',
   '📐 Audita el volumen semanal por músculo (MEV-MAV-MRV) de todos mis atletas',
   '🚨 ¿Quiénes necesitan ajustes hoy en Entreno, Agua o Sueño (±1h)?',
   '⚖️ Evalúa el ritmo de pesaje en ayunas (+0.25 o -0.50 kg/sem) de mis atletas',

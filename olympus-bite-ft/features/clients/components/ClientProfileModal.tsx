@@ -66,7 +66,7 @@ export function ClientProfileModal({
   const [isSaving, setIsSaving] = useState(false);
   const [resettingDiscovery, setResettingDiscovery] = useState(false);
 
-  // Campos del Pacto de 120 Días (4 Objetivos + 3 Pilares)
+  // Campos del Pacto de 90 Días (4 Objetivos + 3 Pilares)
   const [startDate, setStartDate] = useState<string>("");
   const [biometricMode, setBiometricMode] = useState<
     "surplus" | "deficit" | "recomp"
@@ -134,34 +134,43 @@ export function ClientProfileModal({
     [effectiveClient?.anamnesisData],
   );
 
+  // Sincroniza pestaña inicial solo cuando cambia de atleta o prop initialTab
   useEffect(() => {
     if (!client) return;
     if (initialTab) setActiveTab(initialTab === "pact" ? "profile" : initialTab);
+  }, [client?.id, initialTab]);
+
+  // Hidrata reactivamente todos los campos desde effectiveClient (se refresca en vivo cuando el Agente Clínico aplica cambios)
+  useEffect(() => {
+    const activeUser = effectiveClient || client;
+    if (!activeUser) return;
 
     const pact = anamnesis.heroPact || {};
     const prefUnit =
-      (pact.weightUnit || client.weightUnitPreference || "kg") === "lbs"
+      (pact.weightUnit || activeUser.weightUnitPreference || "kg") === "lbs"
         ? "lbs"
         : "kg";
     setUnit(prefUnit);
 
     setStartDate(
       pact.startDate ||
-        client.createdAt?.slice(0, 10) ||
+        activeUser.createdAt?.slice(0, 10) ||
         new Date().toISOString().slice(0, 10),
     );
 
     const bio = pact.objectives?.biometric || {};
     const mode =
       bio.mode ||
-      (client.dietaryGoal === "weight_loss"
+      (activeUser.dietaryGoal === "weight_loss" ||
+      activeUser.dietaryGoal === "deficit"
         ? "deficit"
-        : client.dietaryGoal === "recomposition"
+        : activeUser.dietaryGoal === "recomposition" ||
+            activeUser.dietaryGoal === "recomposicion"
           ? "recomp"
           : "surplus");
     setBiometricMode(mode);
 
-    const wKg = Number(bio.currentWeightKg || client.weight || 72);
+    const wKg = Number(bio.currentWeightKg || activeUser.weight || 72);
     const tKg = Number(
       bio.targetWeightKg || (mode === "deficit" ? wKg - 6 : wKg + 4),
     );
@@ -197,10 +206,18 @@ export function ClientProfileModal({
     setAerobicTarget(aer.targetMark || "Sub 23 min");
 
     const nut = pact.pillars?.nutrition || {};
-    setCalories(String(nut.calories || client.targetCalories || 2400));
-    setProtein(String(nut.protein || client.targetProtein || 160));
-    setCarbs(String(nut.carbs || client.targetCarbs || 260));
-    setFats(String(nut.fats || client.targetFats || 70));
+    setCalories(
+      String(activeUser.targetCalories ?? nut.calories ?? 2400),
+    );
+    setProtein(
+      String(activeUser.targetProtein ?? nut.protein ?? 160),
+    );
+    setCarbs(
+      String(activeUser.targetCarbs ?? nut.carbs ?? 260),
+    );
+    setFats(
+      String(activeUser.targetFats ?? nut.fats ?? 70),
+    );
     setWaterLiters(
       String(
         nut.waterLitersTarget ||
@@ -222,15 +239,17 @@ export function ClientProfileModal({
       : [];
     setReportWeekNumber(existingReports.length + 1);
 
-    // Fetch active routine & real WorkoutLogs for Vital Fit Labs 1-Click Radar
     routinesService
-      .getByClient(client.id)
+      .getByClient(activeUser.id)
       .then(async (res) => {
         const list = res.data || [];
         const active = list.find((r) => r.isActive) || list[0] || null;
         setActiveRoutine(active);
         if (active) {
-          const logsRes = await routinesService.getWorkoutLogs(active.id, client.id);
+          const logsRes = await routinesService.getWorkoutLogs(
+            active.id,
+            activeUser.id,
+          );
           setWorkoutLogs(logsRes.data || []);
         } else {
           setWorkoutLogs([]);
@@ -240,7 +259,7 @@ export function ClientProfileModal({
         setActiveRoutine(null);
         setWorkoutLogs([]);
       });
-  }, [client, initialTab, anamnesis]);
+  }, [effectiveClient, client, anamnesis]);
 
   const refreshAthleteAndRoutine = async () => {
     if (!client) return;
@@ -352,7 +371,7 @@ export function ClientProfileModal({
     }
   };
 
-  // Guardar Ficha Técnica completa y Activar Pacto de 120 Días
+  // Guardar Ficha Técnica completa y Activar Pacto de 90 Días
   const handleSaveHeroPact = async () => {
     setIsSaving(true);
     try {
@@ -366,7 +385,7 @@ export function ClientProfileModal({
 
       await clientsService.updateHeroPact(client.id, {
         status: "ACTIVE",
-        cycleDays: 120,
+        cycleDays: 90,
         startDate,
         weightUnit: unit,
         objectives: {
@@ -434,7 +453,7 @@ export function ClientProfileModal({
         password: password.trim() ? password.trim() : undefined,
       });
 
-      toast.success("🎯 Pacto de 120 Días y Ficha Técnica actualizados");
+      toast.success("🎯 Pacto de 90 Días y Ficha Técnica actualizados");
     } catch {
       toast.error("Error al guardar la Ficha Técnica");
     } finally {
@@ -668,19 +687,36 @@ export function ClientProfileModal({
                   <span className="text-[10px] font-bold uppercase tracking-widest text-red-400">
                     FICHA DEL ATLETA
                   </span>
-                  <Badge variant={client.isActive ? "success" : "danger"}>
+                  <Badge variant={(effectiveClient || client).isActive ? "success" : "danger"}>
                     {anamnesis.cycleStatus === "ACTIVE_CYCLE"
-                      ? "PLAN 120 DÍAS ACTIVO"
+                      ? "PLAN 90 DÍAS ACTIVO"
                       : "POR DEFINIR METAS"}
                   </Badge>
                 </div>
                 <h2 className="text-xl sm:text-2xl font-condensed font-black uppercase tracking-wide text-white">
-                  {client.name}
+                  {(effectiveClient || client).name}
                 </h2>
                 <p className="text-xs text-neutral-400">
-                  {client.email} {client.age ? `• ${client.age} años` : ""}{" "}
-                  {client.height ? `• ${client.height} cm` : ""}
+                  {(effectiveClient || client).email}{" "}
+                  {(effectiveClient || client).age ? `• ${(effectiveClient || client).age} años` : ""}{" "}
+                  {(effectiveClient || client).height ? `• ${(effectiveClient || client).height} cm` : ""}{" "}
+                  {(effectiveClient || client).weight ? `• ${(effectiveClient || client).weight} kg` : ""}
                 </p>
+                {((effectiveClient || client).medicalConditions ||
+                  (effectiveClient || client).dietaryPreferences) && (
+                  <p className="text-[11px] text-amber-300/90 mt-1">
+                    {(effectiveClient || client).medicalConditions
+                      ? `🩺 Salud/Lesiones: ${(effectiveClient || client).medicalConditions}`
+                      : ""}
+                    {(effectiveClient || client).medicalConditions &&
+                    (effectiveClient || client).dietaryPreferences
+                      ? " · "
+                      : ""}
+                    {(effectiveClient || client).dietaryPreferences
+                      ? `🥗 Dieta/Alergias: ${(effectiveClient || client).dietaryPreferences}`
+                      : ""}
+                  </p>
+                )}
               </div>
             </div>
 
@@ -751,7 +787,7 @@ export function ClientProfileModal({
 
         {/* ─── CONTENIDO DE LA FICHA TÉCNICA ─── */}
         <div className="p-4 sm:p-6 flex-1 space-y-5 overflow-y-auto">
-          {/* PESTAÑA 1: PACTO DE 120 DÍAS (LOS 4 OBJETIVOS + LOS 3 PILARES) */}
+          {/* PESTAÑA 1: PACTO DE 90 DÍAS (LOS 4 OBJETIVOS + LOS 3 PILARES) */}
           {activeTab === "profile" && (
             <div className="space-y-5">
               {/* Respuestas de la Radiografía si existen */}
@@ -766,7 +802,7 @@ export function ClientProfileModal({
                     días/sem ×{" "}
                     {anamnesis.discoveryAnswers.minutesPerSession || 60} min |{" "}
                     <strong>Lesiones:</strong>{" "}
-                    {client.medicalConditions || "Ninguna"}
+                    {(effectiveClient || client).medicalConditions || "Ninguna"}
                   </p>
                   <p>
                     • <strong>Obstáculo previo:</strong>{" "}
@@ -862,7 +898,7 @@ export function ClientProfileModal({
                     </div>
                     <div className="p-2 rounded-xl bg-black/40 border border-white/10">
                       <span className="block text-[9px] text-neutral-400 uppercase">
-                        % Grasa Meta (Mes 4)
+                        % Grasa Meta (Mes 3)
                       </span>
                       <input
                         type="number"
@@ -902,7 +938,7 @@ export function ClientProfileModal({
                     </div>
                     <div className="p-2 rounded-xl bg-black/40 border border-amber-500/40">
                       <span className="block text-[9px] text-amber-400 uppercase font-bold">
-                        Meta Mes 4 ({unit})
+                        Meta Mes 3 ({unit})
                       </span>
                       <input
                         type="number"
@@ -953,7 +989,7 @@ export function ClientProfileModal({
                     </div>
                     <div className="p-2 rounded-xl bg-black/40 border border-sky-500/40">
                       <span className="block text-[9px] text-sky-400 uppercase font-bold">
-                        Meta Mes 4
+                        Meta Mes 3
                       </span>
                       <input
                         type="text"
@@ -969,7 +1005,7 @@ export function ClientProfileModal({
                 <div className="p-4 rounded-2xl bg-white/[0.03] border border-purple-500/30 space-y-2.5">
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-bold uppercase text-purple-400">
-                      4. Objetivo Aeróbico y Reloj 120D
+                      4. Objetivo Aeróbico y Reloj 90D
                     </span>
                     <input
                       type="date"
@@ -1105,14 +1141,14 @@ export function ClientProfileModal({
                 </div>
               </div>
 
-              {/* ─── MAPA DEL MACROCICLO DE 120 DÍAS + RUTINA ACTIVA ASIGNADA ─── */}
+              {/* ─── MAPA DEL MACROCICLO DE 90 DÍAS + RUTINA ACTIVA ASIGNADA ─── */}
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                 {/* Mapa del Macrociclo (3 Mesociclos) */}
                 <div className="p-4 rounded-2xl bg-gradient-to-br from-cyan-950/30 via-[#0d111a] to-black border border-cyan-500/30 space-y-3">
                   <div className="flex items-center justify-between gap-2">
                     <div>
                       <span className="text-[10px] font-bold uppercase tracking-widest text-cyan-400 block">
-                        🗺️ Arquitectura de Periodización (120 Días)
+                        🗺️ Arquitectura de Periodización (90 Días · 12 Semanas)
                       </span>
                       <h4 className="text-sm font-condensed font-black uppercase tracking-wide text-white">
                         {anamnesis.heroPact?.macrocycleMap?.title ||
@@ -1164,8 +1200,8 @@ export function ClientProfileModal({
                   ) : (
                     <div className="p-3 rounded-xl bg-black/40 border border-white/10 text-xs text-neutral-400 space-y-2">
                       <p>
-                        Aún no se ha guardado el Mapa del Macrociclo de 120 Días
-                        para {client.name}.
+                        Aún no se ha guardado el Mapa del Macrociclo de 90 Días
+                        para {(effectiveClient || client).name}.
                       </p>
                       <button
                         type="button"
@@ -1395,7 +1431,7 @@ export function ClientProfileModal({
                       <input
                         type="number"
                         min={1}
-                        max={16}
+                        max={12}
                         value={reportWeekNumber}
                         onChange={(e) =>
                           setReportWeekNumber(Number(e.target.value))
@@ -1524,7 +1560,7 @@ export function ClientProfileModal({
           {/* PESTAÑA 5: CO-PILOTO CIENTÍFICO IA */}
           {activeTab === "ai" && (
             <ClientAiChat
-              client={client}
+              client={effectiveClient || client}
               onAthleteUpdated={refreshAthleteAndRoutine}
             />
           )}

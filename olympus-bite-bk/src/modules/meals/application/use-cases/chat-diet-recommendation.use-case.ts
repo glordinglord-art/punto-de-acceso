@@ -153,8 +153,8 @@ export class ChatDietRecommendationUseCase {
 
     dto.context.ecosystemSummary = [
       pact?.objectives
-        ? `4 Metas de 120 Días: 1) Biométrica: ${pact.objectives.biometric?.currentWeightKg || athleteRecord?.weight || '?'}kg -> ${pact.objectives.biometric?.targetWeightKg || '?'}kg (ritmo ${pact.objectives.biometric?.weeklyDeltaTargetKg || 0.25}kg/sem) | 2) Fuerza: ${pact.objectives.strength?.exerciseName || ''} (${pact.objectives.strength?.currentWeight || '?'} -> ${pact.objectives.strength?.targetWeight || '?'}${pact.weightUnit || 'kg'}) | 3) Dominio Corporal: ${pact.objectives.bodyMastery?.skillName || ''} (${pact.objectives.bodyMastery?.targetMark || ''}) | 4) Aeróbico: ${pact.objectives.aerobic?.enabled ? pact.objectives.aerobic?.targetMark : 'No activo'}`
-        : 'Pacto de 120 días en configuración',
+        ? `4 Metas de 90 Días: 1) Biométrica: ${pact.objectives.biometric?.currentWeightKg || athleteRecord?.weight || '?'}kg -> ${pact.objectives.biometric?.targetWeightKg || '?'}kg (ritmo ${pact.objectives.biometric?.weeklyDeltaTargetKg || 0.25}kg/sem) | 2) Fuerza: ${pact.objectives.strength?.exerciseName || ''} (${pact.objectives.strength?.currentWeight || '?'} -> ${pact.objectives.strength?.targetWeight || '?'}${pact.weightUnit || 'kg'}) | 3) Dominio Corporal: ${pact.objectives.bodyMastery?.skillName || ''} (${pact.objectives.bodyMastery?.targetMark || ''}) | 4) Aeróbico: ${pact.objectives.aerobic?.enabled ? pact.objectives.aerobic?.targetMark : 'No activo'}`
+        : 'Pacto de 90 días en configuración',
       `Agua Hoy: ${waterToday}L / ${waterTarget}L`,
       lastSleep
         ? `Último Sueño: ${lastSleep.hoursSlept}h (${lastSleep.bedtime} a ${lastSleep.wakeTime} | Regularidad ±1h: ${lastSleep.withinOneHourWindow ? 'Cumplida' : 'Desfasada'})`

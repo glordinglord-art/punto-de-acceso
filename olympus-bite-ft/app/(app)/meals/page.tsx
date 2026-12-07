@@ -210,7 +210,7 @@ export default function MealsPage() {
         subtitle={
           activeMode === "trainer" && tab === "clients"
             ? "Supervisa la hidratación prioritaria y adherencia nutricional de tus Atletas"
-            : "Cada litro de agua y cada comida sostienen tus 4 Metas de 120 Días"
+            : "Cada litro de agua y cada comida sostienen tus 4 Metas de 90 Días"
         }
         action={
           activeMode !== "trainer" || tab === "mine" ? (

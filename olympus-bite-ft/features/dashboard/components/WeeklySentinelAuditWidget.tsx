@@ -63,7 +63,7 @@ export function WeeklySentinelAuditWidget({
       const missing: string[] = [];
       let points = 100;
 
-      // 1. Pacto de 120 Días y Rutina Activa
+      // 1. Pacto de 90 Días y Rutina Activa
       const hasPact = Boolean(pact?.objectives?.biometric);
       if (!hasPact) {
         missing.push('Sin Pacto de 4 Metas configurado');
@@ -173,7 +173,7 @@ export function WeeklySentinelAuditWidget({
     const cleanPhone = rawPhone.replace(/[^0-9]/g, '');
     const alertSummary =
       item.missingPillars.slice(0, 2).join(' y ') || 'revisar tus 3 pilares';
-    const msg = `¡Hola ${item.athlete.name.split(' ')[0]}! Te escribo desde Punto de Inflexión ⚡. Vi en nuestro Centinela de hoy que tenemos pendiente: ${alertSummary}. Recuerda que cada día cuenta en tus 120 días. ¿Cómo vas hoy con tu agua, entreno y hora de sueño?`;
+    const msg = `¡Hola ${item.athlete.name.split(' ')[0]}! Te escribo desde Punto de Inflexión ⚡. Vi en nuestro Centinela de hoy que tenemos pendiente: ${alertSummary}. Recuerda que cada día cuenta en tus 90 días. ¿Cómo vas hoy con tu agua, entreno y hora de sueño?`;
     return `https://wa.me/${cleanPhone}?text=${encodeURIComponent(msg)}`;
   };
 
@@ -188,7 +188,7 @@ export function WeeklySentinelAuditWidget({
           <div>
             <div className="flex items-center gap-2">
               <span className="rounded-md border border-red-500/30 bg-red-500/15 px-2 py-0.5 text-[10px] font-black uppercase tracking-widest text-red-400">
-                Centinela en Vivo · 3 Pilares y 120 Días
+                Centinela en Vivo · 3 Pilares y 90 Días
               </span>
             </div>
             <h3 className="mt-0.5 text-base sm:text-lg font-condensed font-black uppercase tracking-wide text-white">

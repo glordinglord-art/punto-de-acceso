@@ -49,6 +49,16 @@ describe('routine-action-markers', () => {
     expect(extractActionBlocks(legacy)[0].data?.action).toBe(
       'sustituir_ejercicio',
     );
+
+    const caseJson = normalizeActionFormat(
+      'Propuesta:\n```json\n[{"action":"actualizar_metas_nutricionales","targetCalories":2200},{"action":"actualizar_perfil_atleta","medicalConditions":"Hombro"}]\n```',
+      { id: 'u-1', name: 'Carlos' },
+    );
+    const caseBlocks = extractActionBlocks(caseJson);
+    expect(caseBlocks).toHaveLength(2);
+    expect(caseBlocks[0].data?.clientId).toBe('u-1');
+    expect(caseBlocks[0].data?.clientName).toBe('Carlos');
+    expect(caseBlocks[1].data?.action).toBe('actualizar_perfil_atleta');
   });
 
   it('interpreta series, repeticiones y descansos escritos a mano', () => {

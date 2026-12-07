@@ -79,22 +79,89 @@ export const SUPPORTED_ACTIONS = [
   'reemplazar_dia',
   'agregar_ejercicio',
   'eliminar_ejercicio',
+  'actualizar_carga_ejercicio',
   'crear_rutina',
   'eliminar_rutina',
   'modificar_rutina',
   'actualizar_metas_nutricionales',
+  'actualizar_perfil_atleta',
+  'actualizar_pacto_90_dias',
+  'guardar_mapa_macrociclo',
+  'registrar_valoracion_fisica',
+  'publicar_reporte_semanal',
+  'guardar_nota_clinica',
 ] as const;
 
 const ACTION_ALIASES: Record<string, string> = {
+  // Rutina
+  replace_exercise: 'sustituir_ejercicio',
+  replace_day: 'reemplazar_dia',
+  add_exercise: 'agregar_ejercicio',
+  remove_exercise: 'eliminar_ejercicio',
+  update_load: 'actualizar_carga_ejercicio',
+  ajustar_ejercicio: 'actualizar_carga_ejercicio',
+  modificar_ejercicio: 'actualizar_carga_ejercicio',
+  ajustar_carga: 'actualizar_carga_ejercicio',
   delete_routine: 'eliminar_rutina',
   update_routine: 'modificar_rutina',
   create_routine: 'crear_rutina',
+  create_and_assign_routine: 'crear_rutina',
+  // Nutrición e hidratación
+  update_nutrition: 'actualizar_metas_nutricionales',
+  actualizar_nutricion: 'actualizar_metas_nutricionales',
   actualizar_perfil_nutricional: 'actualizar_metas_nutricionales',
   actualizar_metas: 'actualizar_metas_nutricionales',
+  // Perfil general, lesiones y sueño
+  update_athlete_profile: 'actualizar_perfil_atleta',
+  actualizar_datos_usuario: 'actualizar_perfil_atleta',
+  actualizar_perfil: 'actualizar_perfil_atleta',
+  actualizar_sueno: 'actualizar_perfil_atleta',
+  actualizar_lesiones: 'actualizar_perfil_atleta',
+  // Pacto de 90 días y macrociclo
+  update_hero_pact: 'actualizar_pacto_90_dias',
+  actualizar_pacto: 'actualizar_pacto_90_dias',
+  actualizar_metas_90_dias: 'actualizar_pacto_90_dias',
+  actualizar_pacto_120_dias: 'actualizar_pacto_90_dias',
+  save_macrocycle_map: 'guardar_mapa_macrociclo',
+  actualizar_macrociclo: 'guardar_mapa_macrociclo',
+  // Valoración física / pesaje, reporte semanal y bitácora privada
+  log_weighin: 'registrar_valoracion_fisica',
+  registrar_pesaje: 'registrar_valoracion_fisica',
+  registrar_medidas: 'registrar_valoracion_fisica',
+  crear_valoracion: 'registrar_valoracion_fisica',
+  publish_weekly_report: 'publicar_reporte_semanal',
+  append_private_note: 'guardar_nota_clinica',
+  actualizar_bitacora_privada: 'guardar_nota_clinica',
 };
 
 /** Fases que usa la ficha del cliente (ClientProfileModal / FitnessGoal). */
 const DIETARY_GOALS = ['deficit', 'volumen', 'mantenimiento', 'recomposicion'];
+
+const DIETARY_GOAL_ALIASES: Record<string, string> = {
+  deficit: 'deficit',
+  definicion: 'deficit',
+  perdida: 'deficit',
+  perdidadepeso: 'deficit',
+  perdidadegrasa: 'deficit',
+  weightloss: 'deficit',
+  weight_loss: 'deficit',
+  cut: 'deficit',
+  volumen: 'volumen',
+  superavit: 'volumen',
+  surplus: 'volumen',
+  hipertrofia: 'volumen',
+  gananciamuscular: 'volumen',
+  musclegain: 'volumen',
+  muscle_gain: 'volumen',
+  bulk: 'volumen',
+  mantenimiento: 'mantenimiento',
+  maintenance: 'mantenimiento',
+  normocalorica: 'mantenimiento',
+  recomposicion: 'recomposicion',
+  recomposicioncorporal: 'recomposicion',
+  recomp: 'recomposicion',
+  recomposition: 'recomposicion',
+};
 
 /**
  * Se aplica al grupo que manda la IA y, si no sirve, al nombre del ejercicio.
@@ -168,10 +235,18 @@ export class ClinicalActionService {
   async execute(
     trainerId: string,
     payload: Payload,
-    source?: { messageId?: string; actionIndex?: number },
+    source?: {
+      messageId?: string;
+      actionIndex?: number;
+      scope?: 'global' | 'athlete_case';
+    },
   ): Promise<Payload> {
-    const sourceMessage = await this.loadSourceMessage(trainerId, source);
     const plan = await this.plan(trainerId, payload);
+    const sourceMessage = await this.loadSourceMessage(
+      trainerId,
+      plan.athlete.id,
+      source,
+    );
 
     const result = await this.prisma.$transaction(
       async (tx) => {
@@ -194,11 +269,14 @@ export class ClinicalActionService {
     );
 
     const followUpMessage = this.buildFollowUp(result, payload, plan.athlete);
+    const isAthleteCase =
+      sourceMessage?.role === 'clinical_case_ai' ||
+      source?.scope === 'athlete_case';
     try {
       await this.prisma.dietChatMessage.create({
         data: {
-          userId: trainerId,
-          role: 'clinical_ai',
+          userId: isAthleteCase ? plan.athlete.id : trainerId,
+          role: isAthleteCase ? 'clinical_case_ai' : 'clinical_ai',
           content: followUpMessage,
         },
       });
@@ -216,11 +294,22 @@ export class ClinicalActionService {
 
   private async loadSourceMessage(
     trainerId: string,
-    source?: { messageId?: string; actionIndex?: number },
+    athleteId: string,
+    source?: {
+      messageId?: string;
+      actionIndex?: number;
+      scope?: 'global' | 'athlete_case';
+    },
   ) {
     if (!source?.messageId || source.actionIndex === undefined) return null;
     const message = await this.prisma.dietChatMessage.findFirst({
-      where: { id: source.messageId, userId: trainerId, role: 'clinical_ai' },
+      where: {
+        id: source.messageId,
+        OR: [
+          { userId: trainerId, role: 'clinical_ai' },
+          { userId: athleteId, role: 'clinical_case_ai' },
+        ],
+      },
     });
     if (!message) return null;
     const block = extractActionBlocks(message.content).find(
@@ -249,6 +338,8 @@ export class ClinicalActionService {
         return this.planAddExercises(athlete, raw);
       case 'eliminar_ejercicio':
         return this.planRemoveExercises(athlete, raw);
+      case 'actualizar_carga_ejercicio':
+        return this.planUpdateExerciseLoad(athlete, raw);
       case 'crear_rutina':
         return this.planCreateRoutine(trainerId, athlete, raw);
       case 'eliminar_rutina':
@@ -257,6 +348,18 @@ export class ClinicalActionService {
         return this.planUpdateRoutine(athlete, raw);
       case 'actualizar_metas_nutricionales':
         return this.planNutritionTargets(athlete, raw);
+      case 'actualizar_perfil_atleta':
+        return this.planUpdateAthleteProfile(athlete, raw);
+      case 'actualizar_pacto_90_dias':
+        return this.planUpdateHeroPact(athlete, raw);
+      case 'guardar_mapa_macrociclo':
+        return this.planSaveMacrocycleMap(athlete, raw);
+      case 'registrar_valoracion_fisica':
+        return this.planPhysicalAssessment(trainerId, athlete, raw);
+      case 'publicar_reporte_semanal':
+        return this.planPublishWeeklyReport(trainerId, athlete, raw);
+      case 'guardar_nota_clinica':
+        return this.planAppendClinicalNote(athlete, raw);
       default:
         throw new BadRequestException(
           `Acción no reconocida: "${String(raw.action)}".`,
@@ -395,8 +498,26 @@ export class ClinicalActionService {
     const routine = await this.resolveRoutine(athlete, raw);
     const day = this.resolveDay(routine, raw);
     const existing = new Set(day.exercises.map((e) => normalizeText(e.name)));
+    const singleName = asString(raw.exerciseName) ?? asString(raw.name);
+    const rawList =
+      raw.exercises ??
+      raw.newExercises ??
+      (singleName
+        ? [
+            {
+              name: singleName,
+              muscleGroup: raw.muscleGroup,
+              sets: raw.sets,
+              reps: raw.reps,
+              restSeconds: raw.restSeconds,
+              targetWeight: raw.targetWeight,
+              observations: raw.observations,
+              intensity: raw.intensity,
+            },
+          ]
+        : []);
     const exercises = this.normalizeExercises(
-      raw.exercises ?? raw.newExercises,
+      rawList,
       asString(raw.rationale) ?? 'Complemento de entrenamiento',
     ).filter((ex) => !existing.has(normalizeText(ex.name)));
     if (exercises.length === 0) {
@@ -436,10 +557,12 @@ export class ClinicalActionService {
   ): Promise<ActionPlan> {
     const routine = await this.resolveRoutine(athlete, raw);
     const day = this.resolveOptionalDay(routine, raw);
-    const names = asStringArray(raw.exercisesToRemove);
+    const names = asStringArray(
+      raw.exercisesToRemove ?? raw.exerciseName ?? raw.name,
+    );
     if (names.length === 0) {
       throw new BadRequestException(
-        'La acción eliminar_ejercicio necesita "exercisesToRemove" con al menos un ejercicio.',
+        'La acción eliminar_ejercicio necesita "exercisesToRemove" (o "exerciseName") con al menos un ejercicio.',
       );
     }
     const refs: ExerciseRef[] = [];
@@ -464,6 +587,101 @@ export class ClinicalActionService {
           routineName: target.routine.name,
           removedExercises: removed,
           versioned: target.versioned,
+        };
+      },
+    };
+  }
+
+  private async planUpdateExerciseLoad(
+    athlete: Athlete,
+    raw: Payload,
+  ): Promise<ActionPlan> {
+    const routine = await this.resolveRoutine(athlete, raw);
+    const day = this.resolveOptionalDay(routine, raw);
+    const exerciseName =
+      asString(raw.exerciseName) ??
+      asString(raw.name) ??
+      asString(asObject(raw.currentExercise).name);
+    if (!exerciseName) {
+      throw new BadRequestException(
+        'Falta el nombre del ejercicio ("exerciseName") a modificar.',
+      );
+    }
+    const ref = this.resolveExercise(routine, exerciseName, day);
+    const fromSetsReps = parseSetsReps(raw.setsReps);
+    const sets = clampInt(toInt(raw.sets) ?? fromSetsReps.sets, 1, 12);
+    const reps = toReps(raw.reps) ?? fromSetsReps.reps;
+    const restSeconds = clampInt(toRestSeconds(raw.restSeconds), 0, 600);
+    const rawWeight = toNumber(raw.targetWeight ?? raw.weight);
+    const unit = normalizeText(raw.unit) === 'lbs' ? 'lbs' : 'kg';
+    const targetWeight =
+      rawWeight !== undefined
+        ? unit === 'lbs'
+          ? Math.round((rawWeight / 2.20462) * 10) / 10
+          : Math.round(rawWeight * 10) / 10
+        : undefined;
+    const rawIntensity = normalizeText(raw.intensity);
+    const intensity = ['low', 'medium', 'high', 'failure', 'relax'].includes(
+      rawIntensity,
+    )
+      ? rawIntensity
+      : undefined;
+    const observations = asString(raw.observations);
+    const rationale = asString(raw.rationale);
+
+    if (
+      sets === undefined &&
+      reps === undefined &&
+      restSeconds === undefined &&
+      targetWeight === undefined &&
+      intensity === undefined &&
+      observations === undefined
+    ) {
+      throw new BadRequestException(
+        'Indica al menos un cambio para el ejercicio (sets, reps, targetWeight, restSeconds, intensity u observations).',
+      );
+    }
+
+    return {
+      athlete,
+      commit: async (tx) => {
+        const current = ref.exercise;
+        const mergedObs =
+          observations ??
+          joinNotes(
+            current.observations,
+            rationale && `[Ajuste Vital Fit: ${rationale}]`,
+          );
+        await tx.exercise.update({
+          where: { id: current.id },
+          data: {
+            ...(sets !== undefined && { sets }),
+            ...(reps !== undefined && { reps }),
+            ...(restSeconds !== undefined && { restSeconds }),
+            ...(targetWeight !== undefined && { targetWeight }),
+            ...(intensity !== undefined && { intensity }),
+            ...(mergedObs !== null && { observations: mergedObs }),
+          },
+        });
+        await this.touch(tx, routine.id);
+        const parts = [
+          sets !== undefined || reps !== undefined
+            ? `${sets ?? current.sets}x${reps ?? current.reps}`
+            : null,
+          targetWeight !== undefined ? `${targetWeight} kg` : null,
+          restSeconds !== undefined ? `${restSeconds}s descanso` : null,
+        ].filter(Boolean);
+        return {
+          action: 'actualizar_carga_ejercicio',
+          message: `Parámetros actualizados en "${current.name}" (Día ${ref.dayNumber} de "${routine.name}") para ${athlete.name}: ${parts.join(' · ') || 'observaciones actualizadas'}.`,
+          clientName: athlete.name,
+          routineName: routine.name,
+          dayNumber: ref.dayNumber,
+          exerciseName: current.name,
+          sets: sets ?? current.sets,
+          reps: reps ?? current.reps,
+          targetWeight: targetWeight ?? current.targetWeight,
+          restSeconds: restSeconds ?? current.restSeconds,
         };
       },
     };
@@ -655,37 +873,137 @@ export class ClinicalActionService {
       targetCarbs?: number;
       targetFats?: number;
       dietaryGoal?: string;
+      dietaryPreferences?: string;
     } = {};
-    const calories = clampInt(toInt(raw.targetCalories), 800, 6000);
+
+    const rawCal = raw.targetCalories ?? raw.calories;
+    const calories = clampInt(toInt(rawCal), 800, 7500);
     if (calories !== undefined) data.targetCalories = calories;
-    for (const key of ['targetProtein', 'targetCarbs', 'targetFats'] as const) {
-      const v = toNumber(raw[key]);
+
+    const macroAliases: Array<
+      ['targetProtein' | 'targetCarbs' | 'targetFats', string]
+    > = [
+      ['targetProtein', 'protein'],
+      ['targetCarbs', 'carbs'],
+      ['targetFats', 'fats'],
+    ];
+    for (const [key, altKey] of macroAliases) {
+      const candidate =
+        raw[key] ??
+        raw[altKey] ??
+        (key === 'targetFats' ? raw.fat : undefined);
+      const v = toNumber(candidate);
       if (v !== undefined) {
-        if (v < 0 || v > 700) {
+        if (v < 0 || v > 900) {
           throw new BadRequestException(`${key} fuera de rango: ${v} g.`);
         }
         data[key] = Math.round(v);
       }
     }
-    if (raw.dietaryGoal !== undefined) {
-      const goal = normalizeText(raw.dietaryGoal).replace(/ /g, '');
-      if (!DIETARY_GOALS.includes(goal)) {
+
+    const rawGoal = raw.dietaryGoal ?? raw.goal ?? raw.phase;
+    if (rawGoal !== undefined) {
+      const cleanKey = normalizeText(rawGoal).replace(/ /g, '');
+      const mapped = DIETARY_GOAL_ALIASES[cleanKey] ?? cleanKey;
+      if (!DIETARY_GOALS.includes(mapped)) {
         throw new BadRequestException(
           `dietaryGoal debe ser uno de: ${DIETARY_GOALS.join(', ')}.`,
         );
       }
-      data.dietaryGoal = goal;
+      data.dietaryGoal = mapped;
     }
-    if (Object.keys(data).length === 0) {
+
+    const rawWater = toNumber(
+      raw.waterLitersTarget ?? raw.waterLiters ?? raw.water,
+    );
+    const waterLitersTarget =
+      rawWater !== undefined
+        ? Math.round(Math.min(10, Math.max(1, rawWater)) * 10) / 10
+        : undefined;
+
+    const dietaryPreferences = asString(
+      raw.dietaryPreferences ?? raw.allergies ?? raw.foodPreferences,
+    );
+    if (dietaryPreferences !== undefined) {
+      data.dietaryPreferences = dietaryPreferences;
+    }
+    const nutritionWhy = asString(raw.nutritionWhy ?? raw.rationale);
+
+    if (
+      Object.keys(data).length === 0 &&
+      waterLitersTarget === undefined &&
+      !asString(raw.nutritionWhy)
+    ) {
       throw new BadRequestException(
-        'La acción actualizar_metas_nutricionales no trae valores (targetCalories, targetProtein, targetCarbs, targetFats o dietaryGoal).',
+        'La acción actualizar_metas_nutricionales necesita al menos un valor (targetCalories/calories, targetProtein/protein, targetCarbs/carbs, targetFats/fats, waterLitersTarget, dietaryGoal o dietaryPreferences).',
       );
     }
 
     return {
       athlete,
       commit: async (tx) => {
-        await tx.user.update({ where: { id: athlete.id }, data });
+        const current = await tx.user.findUnique({
+          where: { id: athlete.id },
+          select: {
+            targetCalories: true,
+            targetProtein: true,
+            targetCarbs: true,
+            targetFats: true,
+            dietaryGoal: true,
+            dietaryPreferences: true,
+            anamnesisData: true,
+          },
+        });
+
+        const anamnesis = asObject(current?.anamnesisData);
+        const heroPact = asObject(anamnesis.heroPact);
+        const pillars = asObject(heroPact.pillars);
+        const nutPillar = asObject(pillars.nutrition);
+        const objectives = asObject(heroPact.objectives);
+        const bioObj = asObject(objectives.biometric);
+
+        if (data.targetCalories !== undefined) {
+          nutPillar.calories = data.targetCalories;
+        }
+        if (data.targetProtein !== undefined) {
+          nutPillar.protein = data.targetProtein;
+        }
+        if (data.targetCarbs !== undefined) {
+          nutPillar.carbs = data.targetCarbs;
+        }
+        if (data.targetFats !== undefined) {
+          nutPillar.fats = data.targetFats;
+        }
+        if (waterLitersTarget !== undefined) {
+          nutPillar.waterLitersTarget = waterLitersTarget;
+        }
+        if (nutritionWhy !== undefined) {
+          nutPillar.nutritionWhy = nutritionWhy;
+        }
+        if (data.dietaryGoal !== undefined) {
+          bioObj.mode =
+            data.dietaryGoal === 'deficit'
+              ? 'deficit'
+              : data.dietaryGoal === 'volumen'
+                ? 'surplus'
+                : 'recomp';
+          objectives.biometric = bioObj;
+          heroPact.objectives = objectives;
+        }
+
+        pillars.nutrition = nutPillar;
+        heroPact.pillars = pillars;
+        heroPact.updatedAt = new Date().toISOString();
+        anamnesis.heroPact = heroPact;
+
+        await tx.user.update({
+          where: { id: athlete.id },
+          data: {
+            ...data,
+            anamnesisData: anamnesis as Prisma.InputJsonValue,
+          },
+        });
+
         const parts = [
           data.targetCalories !== undefined &&
             `${String(data.targetCalories)} kcal`,
@@ -693,13 +1011,756 @@ export class ClinicalActionService {
             `P ${String(data.targetProtein)} g`,
           data.targetCarbs !== undefined && `C ${String(data.targetCarbs)} g`,
           data.targetFats !== undefined && `G ${String(data.targetFats)} g`,
+          waterLitersTarget !== undefined && `${String(waterLitersTarget)} L agua/día`,
           data.dietaryGoal !== undefined && `fase ${String(data.dietaryGoal)}`,
+          data.dietaryPreferences !== undefined &&
+            `preferencias: ${data.dietaryPreferences}`,
         ].filter(Boolean);
+
         return {
           action: 'actualizar_metas_nutricionales',
-          message: `Metas nutricionales de ${athlete.name} actualizadas en su perfil: ${parts.join(' · ')}.`,
+          message: `Nutrición e hidratación sincronizadas en todo el expediente de ${athlete.name}: ${parts.join(' · ')}.`,
           clientName: athlete.name,
-          targets: data,
+          targets: {
+            ...data,
+            waterLitersTarget,
+          },
+        };
+      },
+    };
+  }
+
+  private planUpdateAthleteProfile(athlete: Athlete, raw: Payload): ActionPlan {
+    const userData: {
+      name?: string;
+      phone?: string | null;
+      weight?: number;
+      height?: number;
+      age?: number;
+      gender?: string;
+      experienceLevel?: string;
+      equipmentAccess?: string;
+      medicalConditions?: string;
+      dietaryPreferences?: string;
+      weightUnitPreference?: string;
+    } = {};
+
+    const newName = asString(raw.name ?? raw.newName);
+    if (newName && newName.length >= 2) userData.name = newName;
+
+    if (raw.phone !== undefined) {
+      userData.phone = asString(raw.phone) ?? null;
+    }
+
+    const unit = normalizeText(raw.weightUnitPreference ?? raw.unit);
+    if (unit === 'kg' || unit === 'lbs') {
+      userData.weightUnitPreference = unit;
+    }
+
+    const rawWeight = toNumber(raw.weight ?? raw.currentWeightKg);
+    if (rawWeight !== undefined) {
+      const weightKg =
+        unit === 'lbs'
+          ? Math.round((rawWeight / 2.20462) * 100) / 100
+          : Math.round(rawWeight * 100) / 100;
+      if (weightKg < 25 || weightKg > 300) {
+        throw new BadRequestException(`Peso fuera de rango: ${weightKg} kg.`);
+      }
+      userData.weight = weightKg;
+    }
+
+    const rawHeight = toNumber(raw.height ?? raw.heightCm);
+    if (rawHeight !== undefined) {
+      if (rawHeight < 100 || rawHeight > 250) {
+        throw new BadRequestException(
+          `Estatura fuera de rango: ${rawHeight} cm.`,
+        );
+      }
+      userData.height = Math.round(rawHeight * 10) / 10;
+    }
+
+    const rawAge = clampInt(toInt(raw.age), 10, 100);
+    if (rawAge !== undefined) userData.age = rawAge;
+
+    const rawGender = normalizeText(raw.gender);
+    if (rawGender) {
+      if (['male', 'masculino', 'hombre', 'm'].includes(rawGender)) {
+        userData.gender = 'male';
+      } else if (['female', 'femenino', 'mujer', 'f'].includes(rawGender)) {
+        userData.gender = 'female';
+      } else {
+        userData.gender = 'other';
+      }
+    }
+
+    const exp = asString(raw.experienceLevel);
+    if (exp) userData.experienceLevel = exp;
+
+    const equip = asString(raw.equipmentAccess);
+    if (equip) userData.equipmentAccess = equip;
+
+    if (raw.medicalConditions !== undefined || raw.injuries !== undefined) {
+      userData.medicalConditions =
+        asString(raw.medicalConditions ?? raw.injuries) ?? 'Ninguna';
+    }
+
+    if (raw.dietaryPreferences !== undefined || raw.allergies !== undefined) {
+      userData.dietaryPreferences =
+        asString(raw.dietaryPreferences ?? raw.allergies) ?? 'Ninguna';
+    }
+
+    const targetBedtime = asString(raw.targetBedtime ?? raw.bedtime);
+    const targetWakeTime = asString(raw.targetWakeTime ?? raw.wakeTime);
+    const timeRegex = /^([01]?\d|2[0-3]):[0-5]\d$/;
+    if (targetBedtime && !timeRegex.test(targetBedtime)) {
+      throw new BadRequestException(
+        `Hora de dormir inválida ("${targetBedtime}"). Usa formato HH:MM (ej. 22:30).`,
+      );
+    }
+    if (targetWakeTime && !timeRegex.test(targetWakeTime)) {
+      throw new BadRequestException(
+        `Hora de despertar inválida ("${targetWakeTime}"). Usa formato HH:MM (ej. 06:00).`,
+      );
+    }
+
+    const deepWhy = asString(raw.deepWhy);
+    const mainObstacle = asString(raw.mainObstacle);
+
+    if (
+      Object.keys(userData).length === 0 &&
+      !targetBedtime &&
+      !targetWakeTime &&
+      !deepWhy &&
+      !mainObstacle
+    ) {
+      throw new BadRequestException(
+        'La acción actualizar_perfil_atleta no incluye campos para modificar (weight, height, age, phone, medicalConditions, dietaryPreferences, experienceLevel, equipmentAccess, targetBedtime, targetWakeTime, etc.).',
+      );
+    }
+
+    return {
+      athlete,
+      commit: async (tx) => {
+        const current = await tx.user.findUnique({
+          where: { id: athlete.id },
+          select: { anamnesisData: true },
+        });
+        const anamnesis = asObject(current?.anamnesisData);
+        const heroPact = asObject(anamnesis.heroPact);
+        const pillars = asObject(heroPact.pillars);
+        const recPillar = asObject(pillars.recovery);
+        const objectives = asObject(heroPact.objectives);
+        const bioObj = asObject(objectives.biometric);
+
+        if (targetBedtime) recPillar.targetBedtime = targetBedtime;
+        if (targetWakeTime) recPillar.targetWakeTime = targetWakeTime;
+        if (targetBedtime || targetWakeTime) {
+          pillars.recovery = recPillar;
+          heroPact.pillars = pillars;
+        }
+        if (userData.weight !== undefined) {
+          bioObj.currentWeightKg = userData.weight;
+          objectives.biometric = bioObj;
+          heroPact.objectives = objectives;
+        }
+        if (userData.weightUnitPreference) {
+          heroPact.weightUnit = userData.weightUnitPreference;
+        }
+        if (deepWhy) anamnesis.deepWhy = deepWhy;
+        if (mainObstacle) anamnesis.mainObstacle = mainObstacle;
+
+        heroPact.updatedAt = new Date().toISOString();
+        anamnesis.heroPact = heroPact;
+
+        await tx.user.update({
+          where: { id: athlete.id },
+          data: {
+            ...userData,
+            anamnesisData: anamnesis as Prisma.InputJsonValue,
+          },
+        });
+
+        const changes: string[] = [];
+        if (userData.name) changes.push(`nombre: ${userData.name}`);
+        if (userData.weight !== undefined)
+          changes.push(`peso: ${userData.weight} kg`);
+        if (userData.height !== undefined)
+          changes.push(`estatura: ${userData.height} cm`);
+        if (userData.age !== undefined) changes.push(`edad: ${userData.age}`);
+        if (userData.phone !== undefined)
+          changes.push(`teléfono: ${userData.phone || 'limpiado'}`);
+        if (userData.experienceLevel)
+          changes.push(`nivel: ${userData.experienceLevel}`);
+        if (userData.equipmentAccess)
+          changes.push(`equipo: ${userData.equipmentAccess}`);
+        if (userData.medicalConditions !== undefined)
+          changes.push(`condición/lesión: ${userData.medicalConditions}`);
+        if (userData.dietaryPreferences !== undefined)
+          changes.push(`dieta/alergias: ${userData.dietaryPreferences}`);
+        if (userData.weightUnitPreference)
+          changes.push(`unidad: ${userData.weightUnitPreference}`);
+        if (targetBedtime || targetWakeTime)
+          changes.push(
+            `sueño pactado: ${targetBedtime ?? recPillar.targetBedtime ?? '22:30'} → ${targetWakeTime ?? recPillar.targetWakeTime ?? '06:00'}`,
+          );
+        if (deepWhy) changes.push('propósito actualizado');
+        if (mainObstacle) changes.push('obstáculo principal actualizado');
+
+        return {
+          action: 'actualizar_perfil_atleta',
+          message: `Perfil y datos clínicos de ${userData.name ?? athlete.name} actualizados: ${changes.join(' · ')}.`,
+          clientName: userData.name ?? athlete.name,
+        };
+      },
+    };
+  }
+
+  private planUpdateHeroPact(athlete: Athlete, raw: Payload): ActionPlan {
+    const unit = normalizeText(raw.weightUnit ?? raw.unit) === 'lbs' ? 'lbs' : 'kg';
+    const toKg = (v: number | undefined) =>
+      v === undefined
+        ? undefined
+        : unit === 'lbs'
+          ? Math.round((v / 2.20462) * 100) / 100
+          : Math.round(v * 100) / 100;
+
+    const startDate = asString(raw.startDate);
+    const rawMode = normalizeText(raw.biometricMode ?? raw.mode);
+    const biometricMode =
+      rawMode === 'deficit' || rawMode === 'definicion'
+        ? 'deficit'
+        : rawMode === 'recomp' || rawMode === 'recomposicion'
+          ? 'recomp'
+          : rawMode === 'surplus' || rawMode === 'volumen'
+            ? 'surplus'
+            : undefined;
+
+    const currentWeightKg = toKg(
+      toNumber(raw.currentWeightKg ?? raw.currentWeight),
+    );
+    const targetWeightKg = toKg(
+      toNumber(raw.targetWeightKg ?? raw.targetWeight),
+    );
+    const weeklyDeltaTargetKg = toNumber(
+      raw.weeklyDeltaTargetKg ?? raw.weeklyRateKg,
+    );
+    const currentBodyFatPct = toNumber(
+      raw.currentBodyFatPct ?? raw.bodyFatPct,
+    );
+    const targetBodyFatPct = toNumber(raw.targetBodyFatPct);
+
+    const strengthExercise = asString(
+      raw.strengthExercise ?? asObject(raw.strength).exerciseName,
+    );
+    const strengthCurrentWeight = toNumber(
+      raw.strengthCurrentWeight ?? asObject(raw.strength).currentWeight,
+    );
+    const strengthTargetWeight = toNumber(
+      raw.strengthTargetWeight ?? asObject(raw.strength).targetWeight,
+    );
+    const strengthWeeklyProgression = toNumber(
+      raw.strengthWeeklyProgression ?? asObject(raw.strength).weeklyProgression,
+    );
+
+    const skillName = asString(
+      raw.skillName ?? asObject(raw.bodyMastery).skillName,
+    );
+    const skillCurrentMark = asString(
+      raw.skillCurrentMark ?? asObject(raw.bodyMastery).currentMark,
+    );
+    const skillTargetMark = asString(
+      raw.skillTargetMark ?? asObject(raw.bodyMastery).targetMark,
+    );
+
+    const aerobicMetric = asString(
+      raw.aerobicMetric ?? asObject(raw.aerobic).metricName,
+    );
+    const aerobicTargetMark = asString(
+      raw.aerobicTargetMark ?? asObject(raw.aerobic).targetMark,
+    );
+    const aerobicEnabled =
+      typeof raw.aerobicEnabled === 'boolean' ? raw.aerobicEnabled : undefined;
+
+    const hasChanges = [
+      startDate,
+      biometricMode,
+      currentWeightKg,
+      targetWeightKg,
+      weeklyDeltaTargetKg,
+      currentBodyFatPct,
+      targetBodyFatPct,
+      strengthExercise,
+      strengthCurrentWeight,
+      strengthTargetWeight,
+      strengthWeeklyProgression,
+      skillName,
+      skillCurrentMark,
+      skillTargetMark,
+      aerobicMetric,
+      aerobicTargetMark,
+      aerobicEnabled,
+    ].some((v) => v !== undefined);
+
+    if (!hasChanges) {
+      throw new BadRequestException(
+        'La acción actualizar_pacto_90_dias necesita al menos una meta para actualizar (targetWeightKg, strengthExercise/strengthTargetWeight, skillName/skillTargetMark o aerobicTargetMark).',
+      );
+    }
+
+    return {
+      athlete,
+      commit: async (tx) => {
+        const current = await tx.user.findUnique({
+          where: { id: athlete.id },
+          select: { weight: true, anamnesisData: true },
+        });
+        const anamnesis = asObject(current?.anamnesisData);
+        const heroPact = asObject(anamnesis.heroPact);
+        const objectives = asObject(heroPact.objectives);
+        const bio = asObject(objectives.biometric);
+        const str = asObject(objectives.strength);
+        const mas = asObject(objectives.bodyMastery);
+        const aer = asObject(objectives.aerobic);
+
+        heroPact.status = 'ACTIVE';
+        heroPact.cycleDays = 90;
+        const effectiveStart =
+          startDate ??
+          asString(heroPact.startDate) ??
+          new Date().toISOString().slice(0, 10);
+        heroPact.startDate = effectiveStart;
+        const endObj = new Date(effectiveStart);
+        if (!Number.isNaN(endObj.getTime())) {
+          endObj.setDate(endObj.getDate() + 90);
+          heroPact.endDate = endObj.toISOString().slice(0, 10);
+        }
+        if (raw.weightUnit || raw.unit) heroPact.weightUnit = unit;
+
+        if (biometricMode) bio.mode = biometricMode;
+        if (currentWeightKg !== undefined) bio.currentWeightKg = currentWeightKg;
+        if (targetWeightKg !== undefined) bio.targetWeightKg = targetWeightKg;
+        if (weeklyDeltaTargetKg !== undefined)
+          bio.weeklyDeltaTargetKg = weeklyDeltaTargetKg;
+        if (currentBodyFatPct !== undefined)
+          bio.currentBodyFatPct = currentBodyFatPct;
+        if (targetBodyFatPct !== undefined)
+          bio.targetBodyFatPct = targetBodyFatPct;
+
+        if (strengthExercise) str.exerciseName = strengthExercise;
+        if (strengthCurrentWeight !== undefined)
+          str.currentWeight = strengthCurrentWeight;
+        if (strengthTargetWeight !== undefined)
+          str.targetWeight = strengthTargetWeight;
+        if (strengthWeeklyProgression !== undefined)
+          str.weeklyProgression = strengthWeeklyProgression;
+
+        if (skillName) mas.skillName = skillName;
+        if (skillCurrentMark) mas.currentMark = skillCurrentMark;
+        if (skillTargetMark) mas.targetMark = skillTargetMark;
+
+        if (aerobicEnabled !== undefined) aer.enabled = aerobicEnabled;
+        if (aerobicMetric) aer.metricName = aerobicMetric;
+        if (aerobicTargetMark) {
+          aer.targetMark = aerobicTargetMark;
+          if (aerobicEnabled === undefined) aer.enabled = true;
+        }
+
+        objectives.biometric = bio;
+        objectives.strength = str;
+        objectives.bodyMastery = mas;
+        objectives.aerobic = aer;
+        heroPact.objectives = objectives;
+        heroPact.updatedAt = new Date().toISOString();
+
+        anamnesis.cycleStatus = 'ACTIVE_CYCLE';
+        anamnesis.heroPact = heroPact;
+
+        await tx.user.update({
+          where: { id: athlete.id },
+          data: {
+            ...(currentWeightKg !== undefined && { weight: currentWeightKg }),
+            anamnesisData: anamnesis as Prisma.InputJsonValue,
+          },
+        });
+
+        const summaryParts: string[] = [];
+        if (targetWeightKg !== undefined)
+          summaryParts.push(
+            `Meta Peso: ${currentWeightKg ?? current?.weight ?? '?'} → ${targetWeightKg} kg`,
+          );
+        if (strengthExercise || strengthTargetWeight !== undefined)
+          summaryParts.push(
+            `Fuerza: ${str.exerciseName ?? 'Ejercicio'} (${strengthTargetWeight ?? str.targetWeight ?? '?'} ${heroPact.weightUnit ?? 'kg'})`,
+          );
+        if (skillName || skillTargetMark)
+          summaryParts.push(
+            `Dominio: ${mas.skillName ?? ''} (${mas.targetMark ?? ''})`,
+          );
+        if (aerobicTargetMark || aerobicMetric)
+          summaryParts.push(
+            `Aeróbico: ${aer.metricName ?? 'Cardio'} (${aer.targetMark ?? ''})`,
+          );
+
+        return {
+          action: 'actualizar_pacto_90_dias',
+          message: `Pacto de 90 Días actualizado en la Ficha Técnica de ${athlete.name}: ${summaryParts.join(' · ') || 'fechas y parámetros calibrados'}.`,
+          clientName: athlete.name,
+        };
+      },
+    };
+  }
+
+  private planSaveMacrocycleMap(athlete: Athlete, raw: Payload): ActionPlan {
+    const title =
+      asString(raw.title) ??
+      `Mapa del Macrociclo de 90 Días (12 Semanas) — ${athlete.name}`;
+    const splitType =
+      asString(raw.splitType) ?? 'Frecuencia 2 · Jerarquía Híbrida (Zona MAV)';
+    const weeklyVolumeTarget =
+      asString(raw.weeklyVolumeTarget) ??
+      '10–18 series efectivas/músculo/semana';
+    const rawMesos = Array.isArray(raw.mesocycles) ? raw.mesocycles : [];
+
+    const mesocycles =
+      rawMesos.length > 0
+        ? rawMesos.map((m, idx) => {
+            const obj = asObject(m);
+            return {
+              number: toInt(obj.number) ?? idx + 1,
+              weeks:
+                asString(obj.weeks) ??
+                `Semanas ${idx * 4 + 1}-${(idx + 1) * 4}`,
+              name: asString(obj.name) ?? `Mesociclo ${idx + 1}`,
+              focus:
+                asString(obj.focus) ??
+                'Sobrecarga progresiva y control técnico',
+              volumeRange:
+                asString(obj.volumeRange) ?? '12-16 series/sem · RIR 1-2',
+            };
+          })
+        : [
+            {
+              number: 1,
+              weeks: 'Semanas 1-4 (Días 1-30)',
+              name: 'Mesociclo 1: Adaptación Anatómica y Base MEV-MAV',
+              focus: 'Control motor, dominio corporal fresco y RIR 2-3',
+              volumeRange: '10-12 series/sem · RIR 2-3',
+            },
+            {
+              number: 2,
+              weeks: 'Semanas 5-8 (Días 31-60)',
+              name: 'Mesociclo 2: Sobrecarga Progresiva (Pico MAV)',
+              focus: 'Doble progresión de cargas en básicos e hipertrofia',
+              volumeRange: '14-18 series/sem · RIR 1-2',
+            },
+            {
+              number: 3,
+              weeks: 'Semanas 9-12 (Días 61-90)',
+              name: 'Mesociclo 3: Intensificación, Récords y Consolidación',
+              focus:
+                'Conquista de las 4 Metas de 90 Días + Descarga Inteligente',
+              volumeRange: '12-15 series/sem · RIR 1 + Deload',
+            },
+          ];
+
+    return {
+      athlete,
+      commit: async (tx) => {
+        const current = await tx.user.findUnique({
+          where: { id: athlete.id },
+          select: { anamnesisData: true },
+        });
+        const anamnesis = asObject(current?.anamnesisData);
+        const heroPact = asObject(anamnesis.heroPact);
+        heroPact.cycleDays = 90;
+        heroPact.macrocycleMap = {
+          title,
+          splitType,
+          weeklyVolumeTarget,
+          updatedAt: new Date().toISOString().slice(0, 10),
+          mesocycles,
+        };
+        anamnesis.heroPact = heroPact;
+
+        await tx.user.update({
+          where: { id: athlete.id },
+          data: { anamnesisData: anamnesis as Prisma.InputJsonValue },
+        });
+
+        return {
+          action: 'guardar_mapa_macrociclo',
+          message: `Mapa del Macrociclo de 90 Días (${mesocycles.length} mesociclos) guardado en la Ficha Técnica de ${athlete.name}.`,
+          clientName: athlete.name,
+        };
+      },
+    };
+  }
+
+  private planPhysicalAssessment(
+    trainerId: string,
+    athlete: Athlete,
+    raw: Payload,
+  ): ActionPlan {
+    const unit = normalizeText(raw.unit) === 'lbs' ? 'lbs' : 'kg';
+    const rawWeight = toNumber(raw.weight ?? raw.weightKg);
+    const weightKg =
+      rawWeight !== undefined
+        ? unit === 'lbs'
+          ? Math.round((rawWeight / 2.20462) * 100) / 100
+          : Math.round(rawWeight * 100) / 100
+        : undefined;
+    const fatPercentage = toNumber(raw.fatPercentage ?? raw.bodyFatPct);
+    const musclePercentage = toNumber(raw.musclePercentage);
+    const waterPercentage = toNumber(raw.waterPercentage);
+    const bonePercentage = toNumber(raw.bonePercentage);
+    const waist = toNumber(raw.waist ?? raw.waistCm);
+    const neck = toNumber(raw.neck ?? raw.neckCm);
+    const hip = toNumber(raw.hip ?? raw.hipCm);
+    const back = toNumber(raw.back ?? raw.backCm);
+    const rightArm = toNumber(raw.rightArm);
+    const leftArm = toNumber(raw.leftArm);
+    const rightThigh = toNumber(raw.rightThigh);
+    const leftThigh = toNumber(raw.leftThigh);
+    const rightCalf = toNumber(raw.rightCalf);
+    const leftCalf = toNumber(raw.leftCalf);
+    const notes = asString(raw.notes ?? raw.rationale);
+
+    if (
+      [
+        weightKg,
+        fatPercentage,
+        musclePercentage,
+        waist,
+        neck,
+        hip,
+        back,
+        rightArm,
+        leftArm,
+        rightThigh,
+        leftThigh,
+        rightCalf,
+        leftCalf,
+      ].every((v) => v === undefined)
+    ) {
+      throw new BadRequestException(
+        'La acción registrar_valoracion_fisica necesita al menos un dato antropométrico (weight, bodyFatPct/fatPercentage, waist, neck, hip, etc.).',
+      );
+    }
+
+    return {
+      athlete,
+      commit: async (tx) => {
+        const current = await tx.user.findUnique({
+          where: { id: athlete.id },
+          select: { weight: true, trainerId: true, anamnesisData: true },
+        });
+        const anamnesis = asObject(current?.anamnesisData);
+        const heroPact = asObject(anamnesis.heroPact);
+        const objectives = asObject(heroPact.objectives);
+        const bio = asObject(objectives.biometric);
+        const todayStr = new Date().toISOString().slice(0, 10);
+
+        if (weightKg !== undefined) {
+          const prevWeighIns = Array.isArray(anamnesis.fastedWeighIns)
+            ? (anamnesis.fastedWeighIns as Payload[]).filter(
+                (w) => w.date !== todayStr,
+              )
+            : [];
+          const lastEntry = prevWeighIns[prevWeighIns.length - 1];
+          const prevWeight = toNumber(lastEntry?.weightKg) ?? current?.weight ?? weightKg;
+          const prevTrend =
+            toNumber(lastEntry?.trendWeightKg ?? lastEntry?.movingAverageKg) ??
+            prevWeight;
+          const trendWeightKg =
+            Math.round((0.35 * weightKg + 0.65 * prevTrend) * 100) / 100;
+          const deltaKg = Math.round((weightKg - prevWeight) * 100) / 100;
+
+          anamnesis.fastedWeighIns = [
+            ...prevWeighIns.slice(-52),
+            {
+              id: `w-${Date.now()}`,
+              date: todayStr,
+              weightKg,
+              trendWeightKg,
+              movingAverageKg: trendWeightKg,
+              deltaKg,
+              bodyFatPct: fatPercentage,
+              waistCm: waist,
+              neckCm: neck,
+              hipCm: hip,
+              notes: notes ?? 'Registrado por Agente Clínico',
+              createdAt: new Date().toISOString(),
+            },
+          ];
+          bio.currentWeightKg = weightKg;
+        }
+
+        if (fatPercentage !== undefined) {
+          bio.currentBodyFatPct = fatPercentage;
+        }
+        objectives.biometric = bio;
+        heroPact.objectives = objectives;
+        anamnesis.heroPact = heroPact;
+
+        await tx.user.update({
+          where: { id: athlete.id },
+          data: {
+            ...(weightKg !== undefined && { weight: weightKg }),
+            anamnesisData: anamnesis as Prisma.InputJsonValue,
+          },
+        });
+
+        await tx.physicalAssessment.create({
+          data: {
+            clientId: athlete.id,
+            trainerId: current?.trainerId || trainerId,
+            weight: weightKg ?? current?.weight ?? null,
+            fatPercentage: fatPercentage ?? null,
+            musclePercentage: musclePercentage ?? null,
+            waterPercentage: waterPercentage ?? null,
+            bonePercentage: bonePercentage ?? null,
+            waist: waist ?? null,
+            neck: neck ?? null,
+            hip: hip ?? null,
+            back: back ?? null,
+            rightArm: rightArm ?? null,
+            leftArm: leftArm ?? null,
+            rightThigh: rightThigh ?? null,
+            leftThigh: leftThigh ?? null,
+            rightCalf: rightCalf ?? null,
+            leftCalf: leftCalf ?? null,
+            notes: notes ?? 'Valoración registrada vía Agente Clínico',
+          },
+        });
+
+        const parts = [
+          weightKg !== undefined && `peso ${weightKg} kg`,
+          fatPercentage !== undefined && `grasa ${fatPercentage}%`,
+          musclePercentage !== undefined && `músculo ${musclePercentage}%`,
+          waist !== undefined && `cintura ${waist} cm`,
+        ].filter(Boolean);
+
+        return {
+          action: 'registrar_valoracion_fisica',
+          message: `Valoración física y pesaje guardados en el expediente de ${athlete.name}: ${parts.join(' · ') || 'medidas actualizadas'}.`,
+          clientName: athlete.name,
+        };
+      },
+    };
+  }
+
+  private planPublishWeeklyReport(
+    trainerId: string,
+    athlete: Athlete,
+    raw: Payload,
+  ): ActionPlan {
+    const summary = asString(raw.summary ?? raw.trainerNotes);
+    const nextWeekFocus = asString(raw.nextWeekFocus);
+    const wins = asString(raw.wins) ?? '';
+    if (!summary) {
+      throw new BadRequestException(
+        'La acción publicar_reporte_semanal necesita el resumen para el atleta ("summary").',
+      );
+    }
+
+    return {
+      athlete,
+      commit: async (tx) => {
+        const [current, coach] = await Promise.all([
+          tx.user.findUnique({
+            where: { id: athlete.id },
+            select: { anamnesisData: true },
+          }),
+          tx.user.findUnique({
+            where: { id: trainerId },
+            select: { name: true },
+          }),
+        ]);
+        const anamnesis = asObject(current?.anamnesisData);
+        const prevReports: Payload[] = Array.isArray(anamnesis.weeklyReports)
+          ? [...(anamnesis.weeklyReports as Payload[])]
+          : [];
+        const weekNumber =
+          clampInt(toInt(raw.weekNumber), 1, 52) ?? prevReports.length + 1;
+        const existingIdx = prevReports.findIndex(
+          (r) => toInt(r.weekNumber) === weekNumber,
+        );
+
+        const reportPayload: Payload = {
+          id:
+            existingIdx >= 0
+              ? (asString(prevReports[existingIdx].id) ?? `rep-${Date.now()}`)
+              : `rep-${Date.now()}`,
+          weekNumber,
+          publishedAt: new Date().toISOString().slice(0, 10),
+          trainerName: coach?.name?.trim() || 'Tu Entrenador',
+          summary,
+          trainerNotes: summary,
+          wins,
+          nextWeekFocus: nextWeekFocus ?? '',
+          trainingScore: clampInt(toInt(raw.trainingScore), 0, 100) ?? 92,
+          nutritionScore: clampInt(toInt(raw.nutritionScore), 0, 100) ?? 90,
+          recoveryScore: clampInt(toInt(raw.recoveryScore), 0, 100) ?? 88,
+          isDeloadWeek: raw.isDeloadWeek === true,
+        };
+
+        if (existingIdx >= 0) {
+          prevReports[existingIdx] = reportPayload;
+          anamnesis.weeklyReports = prevReports;
+        } else {
+          anamnesis.weeklyReports = [...prevReports.slice(-24), reportPayload];
+        }
+
+        await tx.user.update({
+          where: { id: athlete.id },
+          data: { anamnesisData: anamnesis as Prisma.InputJsonValue },
+        });
+
+        return {
+          action: 'publicar_reporte_semanal',
+          message: `Carta / Reporte de la Semana ${weekNumber} publicado en la app de ${athlete.name}.`,
+          clientName: athlete.name,
+          weekNumber,
+        };
+      },
+    };
+  }
+
+  private planAppendClinicalNote(athlete: Athlete, raw: Payload): ActionPlan {
+    const note = asString(raw.note ?? raw.privateNote ?? raw.content);
+    if (!note) {
+      throw new BadRequestException(
+        'La acción guardar_nota_clinica necesita el campo "note".',
+      );
+    }
+    const replaceMode = raw.replace === true;
+
+    return {
+      athlete,
+      commit: async (tx) => {
+        const current = await tx.user.findUnique({
+          where: { id: athlete.id },
+          select: { anamnesisData: true },
+        });
+        const anamnesis = asObject(current?.anamnesisData);
+        const dateTag = new Date().toISOString().slice(0, 10);
+        const existing = asString(anamnesis.trainerPrivateMemory);
+        const updatedMemory = replaceMode
+          ? `[${dateTag}] ${note}`
+          : [existing, `[${dateTag}] ${note}`].filter(Boolean).join('\n');
+
+        anamnesis.trainerPrivateMemory = updatedMemory;
+
+        await tx.user.update({
+          where: { id: athlete.id },
+          data: { anamnesisData: anamnesis as Prisma.InputJsonValue },
+        });
+
+        return {
+          action: 'guardar_nota_clinica',
+          message: `Nota guardada en la Bitácora Clínica Privada de ${athlete.name}.`,
+          clientName: athlete.name,
+          trainerPrivateNotes: updatedMemory,
         };
       },
     };
@@ -717,19 +1778,26 @@ export class ClinicalActionService {
   }
 
   /**
-   * Busca al atleta solo dentro de la cartera del coach (propios, compartidos
-   * por colegas y el propio coach). Antes se buscaba por "contains" en toda la
-   * base y solo entre role=client: no encontraba al coach cuando la rutina era
-   * para el mismo, fallaba con tildes distintas y podia elegir a otra persona
-   * con un nombre parecido.
+   * Busca al atleta dentro de la cartera del coach (propios, compartidos
+   * por colegas y el propio coach). Si el actor es admin o super_admin,
+   * tiene visibilidad completa del centro.
    */
   private async resolveAthlete(
     trainerId: string,
     raw: Payload,
   ): Promise<Athlete> {
-    const where = await this.trainerScope.buildVisibleUsersWhere(trainerId, {
-      includeSelf: true,
+    const actor = await this.prisma.user.findUnique({
+      where: { id: trainerId },
+      select: { role: true },
     });
+    const isAdmin =
+      actor?.role === 'super_admin' || actor?.role === 'admin';
+
+    const where = isAdmin
+      ? { isActive: true }
+      : await this.trainerScope.buildVisibleUsersWhere(trainerId, {
+          includeSelf: true,
+        });
     const people = await this.prisma.user.findMany({
       where,
       select: { id: true, name: true },
@@ -1065,16 +2133,32 @@ export class ClinicalActionService {
       reemplazar_dia: '⚡ **Día rediseñado**',
       agregar_ejercicio: '➕ **Ejercicios agregados**',
       eliminar_ejercicio: '🗑️ **Ejercicios retirados**',
+      actualizar_carga_ejercicio: '🏋️ **Carga y parámetros actualizados**',
       crear_rutina: '✨ **Nueva rutina activada**',
       eliminar_rutina: '🗑️ **Rutina eliminada**',
       modificar_rutina: '✏️ **Rutina actualizada**',
-      actualizar_metas_nutricionales: '🥗 **Metas nutricionales guardadas**',
+      actualizar_metas_nutricionales: '🥗 **Nutrición e hidratación sincronizadas**',
+      actualizar_perfil_atleta: '👤 **Perfil, salud y sueño actualizados**',
+      actualizar_pacto_90_dias: '🎯 **Pacto de 90 Días calibrado**',
+      guardar_mapa_macrociclo: '🗺️ **Mapa del Macrociclo (90 Días) guardado**',
+      registrar_valoracion_fisica: '📐 **Valoración física registrada**',
+      publicar_reporte_semanal: '📝 **Carta Semanal publicada al atleta**',
+      guardar_nota_clinica: '🔒 **Bitácora clínica privada actualizada**',
     };
     const action = String(result.action);
     let next = '';
     if (action === 'crear_rutina') {
-      next = `\n\n📌 ¿Quieres que ajustemos también las metas de calorías y macros de ${athlete.name} para acompañar este estímulo?`;
-    } else if (action !== 'actualizar_metas_nutricionales') {
+      next = `\n\n📌 ¿Quieres que ajustemos también las metas de calorías, macros y agua de ${athlete.name} para sostener este estímulo?`;
+    } else if (
+      [
+        'sustituir_ejercicio',
+        'reemplazar_dia',
+        'agregar_ejercicio',
+        'eliminar_ejercicio',
+        'actualizar_carga_ejercicio',
+        'modificar_rutina',
+      ].includes(action)
+    ) {
       next =
         '\n\n📌 Recomiendo revisar sensaciones y RIR en la próxima sesión.';
     }

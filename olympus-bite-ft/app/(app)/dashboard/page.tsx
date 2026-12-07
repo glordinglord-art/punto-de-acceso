@@ -171,7 +171,7 @@ function TrainerDashboard() {
     <>
       <Header
         title={`Panel de Entrenador · ${user?.name?.split(' ')[0] ?? 'Coach'}`}
-        subtitle="Visualización directa de Fichas Técnicas, 4 Metas de 120 Días, 3 Pilares y Memoria Clínica IA"
+        subtitle="Visualización directa de Fichas Técnicas, 4 Metas de 90 Días, 3 Pilares y Memoria Clínica IA"
         action={
           <Link
             href="/clinical-agent"
@@ -191,7 +191,7 @@ function TrainerDashboard() {
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-white/10 pb-4">
             <div>
               <span className="text-[10px] font-black uppercase tracking-widest text-red-400 block">
-                Prioridad #1 del Entrenador · Expedientes de 120 Días
+                Prioridad #1 del Entrenador · Expedientes de 90 Días
               </span>
               <h2 className="text-xl font-condensed font-black uppercase tracking-wide text-white">
                 Fichas Técnicas de tus Atletas ({athletes.length})
@@ -227,14 +227,14 @@ function TrainerDashboard() {
               const str = pact?.objectives?.strength || {};
               const mas = pact?.objectives?.bodyMastery || {};
 
-              // Día del Ciclo de 120 Días
+              // Día del Ciclo de 90 Días
               const startStr =
                 pact.startDate ||
                 anamnesis.discoveryCompletedAt?.slice(0, 10) ||
                 athlete.createdAt?.slice(0, 10);
               const dayNumber = startStr
                 ? Math.min(
-                    120,
+                    90,
                     Math.max(
                       1,
                       Math.floor(
@@ -244,7 +244,7 @@ function TrainerDashboard() {
                     ),
                   )
                 : 1;
-              const daysRemaining = Math.max(0, 120 - dayNumber);
+              const daysRemaining = Math.max(0, 90 - dayNumber);
 
               // Telemetría de los 3 Pilares
               const waterTarget =
@@ -310,7 +310,7 @@ function TrainerDashboard() {
                           <div className="flex items-center gap-1.5 text-[11px] text-neutral-400 mt-0.5">
                             <Clock className="w-3 h-3 text-red-400" />
                             <span>
-                              Día {dayNumber}/120 (Quedan {daysRemaining}d)
+                              Día {dayNumber}/90 (Quedan {daysRemaining}d)
                             </span>
                           </div>
                         </div>

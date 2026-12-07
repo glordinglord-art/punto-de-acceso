@@ -959,7 +959,7 @@ export function RoutineListView({
                 type="button"
                 onClick={onOpenEvolution}
                 className="flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-[#14171f] hover:bg-white/10 border border-white/10 text-amber-300 text-[11px] font-bold transition cursor-pointer active:scale-95"
-                title="Ver Capas de Evolución de 120 Días"
+                title="Ver Capas de Evolución de 90 Días"
               >
                 <TrendingUp className="w-3.5 h-3.5 text-amber-400" />
                 <span className="hidden sm:inline">Evolución</span>

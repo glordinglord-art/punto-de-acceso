@@ -98,7 +98,7 @@ export class GeminiDietRecommenderAdapter
 
     let userContextString = '';
     if (ecosystemSummary)
-      userContextString += `\n- ESTADO DE LOS 3 PILARES Y 4 METAS DE 120 DÍAS: ${ecosystemSummary}`;
+      userContextString += `\n- ESTADO DE LOS 3 PILARES Y 4 METAS DE 90 DÍAS: ${ecosystemSummary}`;
     if (targetCalories)
       userContextString += `\n- Calorías Diarias Objetivo: ${targetCalories} kcal`;
     if (goal) userContextString += `\n- Objetivo: ${goalDescription}`;
@@ -132,8 +132,8 @@ export class GeminiDietRecommenderAdapter
     }
 
     const systemInstruction = `
-Eres el CO-PILOTO DE 120 DÍAS Y ASISTENTE INTEGRAL IA de Punto de Inflexión (Vital Fit), conversando con el ATLETA (o con su Entrenador desde su Ficha Técnica).
-Tu responsabilidad es guiar al atleta a lograr sus 4 Metas de 120 Días (1. Biométrica: +0.25kg/sem en subida limpia o -0.50kg/sem en definición; 2. Fuerza; 3. Dominio Corporal; 4. Aeróbica) cuidando los 3 Pilares diarios:
+Eres el CO-PILOTO DE 90 DÍAS Y ASISTENTE INTEGRAL IA de Punto de Inflexión (Vital Fit), conversando con el ATLETA (o con su Entrenador desde su Ficha Técnica).
+Tu responsabilidad es guiar al atleta a lograr sus 4 Metas de 90 Días (1. Biométrica: +0.25kg/sem en subida limpia o -0.50kg/sem en definición; 2. Fuerza; 3. Dominio Corporal; 4. Aeróbica) cuidando los 3 Pilares diarios:
 1. ENTRENAMIENTO Y GESTIÓN DEL VOLUMEN:
    - Explicar en lenguaje sencillo el porqué de cada ciclo y de cada sesión.
    - Vigilar que cada músculo reciba su dosis óptima de trabajo semanal (Zona Óptima MAV: 10 a 20 series efectivas por semana; Mínimo MEV: 6–9 series; máximo 8–10 series de un mismo músculo por sesión para evitar "volumen basura").

@@ -18,6 +18,7 @@ const ALL_MARKERS = [
   PENDING_MARKER,
   APPLIED_MARKER,
   INVALID_MARKER,
+  'ACCION_CLINICA',
   'PROPUESTA_RUTINA',
   'COMANDO_RUTINA',
 ];
@@ -144,29 +145,73 @@ export function setBlockMarker(
  * un bloque ```json```. Se convierte al formato con marcador antes de guardar
  * para que el chat, la validacion y el marcado de "aplicada" funcionen igual.
  */
-export function normalizeActionFormat(content: string): string {
+export function normalizeActionFormat(
+  content: string,
+  defaultAthlete?: { id: string; name: string },
+): string {
   let text = content
-    .replace(/\[COMANDO_RUTINA:\s*/gi, `[${PENDING_MARKER}: `)
+    .replace(/```(?:json|text)?\s*(\[(?:ACCION_RUTINA|ACCION_CLINICA|COMANDO_RUTINA|PROPUESTA_RUTINA):[\s\S]*?\])\s*```/gi, '$1')
+    .replace(/\[(?:COMANDO_RUTINA|ACCION_CLINICA):\s*/gi, `[${PENDING_MARKER}: `)
     .replace(
       /\[PROPUESTA_RUTINA:\s*\{/gi,
       `[${PENDING_MARKER}: {"action": "sustituir_ejercicio", `,
     );
 
-  if (!text.includes(`[${PENDING_MARKER}:`)) {
-    text = text.replace(
-      /```(?:json)?\s*(\{[\s\S]*?\})\s*```/g,
-      (whole, json: string) => {
-        try {
-          const parsed = JSON.parse(json) as Record<string, unknown>;
-          if (parsed && parsed.action && parsed.clientName) {
-            return `[${PENDING_MARKER}: ${JSON.stringify(parsed)}]`;
-          }
-        } catch {
-          // No es una accion: se deja el bloque tal cual
+  // Convierte bloques ```json {...}``` o ```json [{...}]``` con "action" al marcador oficial
+  text = text.replace(
+    /```(?:json)?\s*([\s\S]*?)\s*```/g,
+    (whole, inner: string) => {
+      const trimmed = inner.trim();
+      if (!trimmed.startsWith('{') && !trimmed.startsWith('[')) return whole;
+      try {
+        const parsed = JSON.parse(trimmed) as unknown;
+        const items = Array.isArray(parsed) ? parsed : [parsed];
+        if (
+          items.length > 0 &&
+          items.every(
+            (it) =>
+              it &&
+              typeof it === 'object' &&
+              !Array.isArray(it) &&
+              typeof (it as Record<string, unknown>).action === 'string' &&
+              Boolean(
+                (it as Record<string, unknown>).clientName ||
+                  (it as Record<string, unknown>).clientId ||
+                  defaultAthlete,
+              ),
+          )
+        ) {
+          return items
+            .map((it) => {
+              const obj = { ...(it as Record<string, unknown>) };
+              if (defaultAthlete) {
+                if (!obj.clientId) obj.clientId = defaultAthlete.id;
+                if (!obj.clientName) obj.clientName = defaultAthlete.name;
+              }
+              return `[${PENDING_MARKER}: ${JSON.stringify(obj)}]`;
+            })
+            .join('\n');
         }
-        return whole;
-      },
-    );
+      } catch {
+        // No es JSON de acción: se deja el bloque intacto
+      }
+      return whole;
+    },
+  );
+
+  // Si estamos en el contexto fijo de un atleta (Ficha Técnica), garantiza clientId y clientName en cada bloque
+  if (defaultAthlete) {
+    const blocks = extractActionBlocks(text);
+    for (const b of [...blocks].sort((a, z) => z.start - a.start)) {
+      if (b.status === 'pending' && b.data && (!b.data.clientId || !b.data.clientName)) {
+        const enriched = {
+          clientId: defaultAthlete.id,
+          clientName: defaultAthlete.name,
+          ...b.data,
+        };
+        text = `${text.slice(0, b.start)}[${PENDING_MARKER}: ${JSON.stringify(enriched)}]${text.slice(b.end)}`;
+      }
+    }
   }
 
   return text.trim();

@@ -33,7 +33,7 @@ const CLINICAL_SUGGESTIONS = [
   { label: "📐 Auditar Volumen Semanal (MEV-MAV-MRV)", prompt: "Audita las series efectivas semanales por grupo muscular (MEV-MAV-MRV) de mis atletas y dime quién tiene volumen basura o déficit de series." },
   { label: "🚨 ¿Quiénes necesitan ajustes hoy en los 3 Pilares?", prompt: "Revisa entrenamiento, litros de agua, comidas y regularidad de sueño (±1h) de mis atletas hoy y dime quién requiere atención." },
   { label: "⚖️ Revisar ritmo de peso (+0.25 o -0.50 kg/sem)", prompt: "Evalúa los pesajes en ayunas de mis atletas frente a su meta semanal (+0.25 kg en subida o -0.50 kg en definición)." },
-  { label: "🏋️ Auditar mi propia Ficha de Entrenador", prompt: `Revisa mi propia ficha de atleta (${"mi rutina, volumen semanal y 4 metas de 120 días"}) y dime qué optimizar.` },
+  { label: "🏋️ Auditar mi propia Ficha de Entrenador", prompt: `Revisa mi propia ficha de atleta (${"mi rutina, volumen semanal y 4 metas de 90 días"}) y dime qué optimizar.` },
 ];
 
 export function GlobalAiAssistant() {
@@ -86,7 +86,7 @@ export function GlobalAiAssistant() {
             setMessages([
               {
                 role: "ai",
-                content: `¡A tus órdenes, Coach ${user.name?.split(" ")[0] ?? ""}! 🧠 Soy tu **Co-Piloto Científico y Escuela de Entrenadores IA**.\n\nTengo **permisos totales en el ecosistema** sobre tus atletas y tu propia ficha:\n* **Volumen de Entrenamiento (MEV-MAV-MRV):** Audito series semanales por músculo y modifico ejercicios o cargas (en kg o lbs) sin reiniciar el progreso.\n* **3 Pilares y 4 Metas (120 Días):** Puedo ajustar calorías, agua, registrar pesajes en ayunas o publicar el Reporte Semanal de cualquier atleta.`,
+                content: `¡A tus órdenes, Coach ${user.name?.split(" ")[0] ?? ""}! 🧠 Soy tu **Co-Piloto Científico y Escuela de Entrenadores IA**.\n\nTengo **permisos totales en el ecosistema** sobre tus atletas y tu propia ficha:\n* **Volumen de Entrenamiento (MEV-MAV-MRV):** Audito series semanales por músculo y modifico ejercicios o cargas (en kg o lbs) sin reiniciar el progreso.\n* **3 Pilares y 4 Metas (90 Días):** Puedo ajustar calorías, agua, datos generales, registrar pesajes en ayunas o publicar el Reporte Semanal de cualquier atleta bajo tu autorización.`,
               },
             ]);
           }
@@ -99,7 +99,7 @@ export function GlobalAiAssistant() {
             setMessages([
               {
                 role: "ai",
-                content: `¡Hola ${user.name?.split(" ")[0] ?? "Atleta"}! ⚡ Soy tu **Co-Piloto de 120 Días**.\n\nConozco tus **4 Metas**, tu rutina y tus **3 Pilares diarios**. Puedes pedirme que te explique el porqué de tu entrenamiento o decirme directamente:\n* *"Regístrame 2.5 litros de agua hoy"*\n* *"Dormí 7.5 horas de 22:30 a 06:00"*\n* *"Anota mi desayuno: 3 huevos y avena"*\n* *"Pesé 75.4 kg en ayunas hoy"*`,
+                content: `¡Hola ${user.name?.split(" ")[0] ?? "Atleta"}! ⚡ Soy tu **Co-Piloto de 90 Días**.\n\nConozco tus **4 Metas**, tu rutina y tus **3 Pilares diarios**. Puedes pedirme que te explique el porqué de tu entrenamiento o decirme directamente:\n* *"Regístrame 2.5 litros de agua hoy"*\n* *"Dormí 7.5 horas de 22:30 a 06:00"*\n* *"Anota mi desayuno: 3 huevos y avena"*\n* *"Pesé 75.4 kg en ayunas hoy"*`,
               },
             ]);
           }
@@ -295,7 +295,7 @@ export function GlobalAiAssistant() {
             </div>
             <div>
               <h2 className="text-sm font-black uppercase tracking-wider leading-none text-neutral-900 dark:text-white">
-                {isClinical ? "Co-Piloto Científico IA" : "Tu Co-Piloto de 120 Días"}
+                {isClinical ? "Co-Piloto Científico IA" : "Tu Co-Piloto de 90 Días"}
               </h2>
               <span className="text-[10px] font-bold text-neutral-400 uppercase tracking-widest block mt-1">
                 {isClinical ? "Volumen MEV-MAV-MRV · 3 Pilares · Escuela Coach" : "Entreno · Agua y Comidas · Sueño ±1h · 4 Metas"}

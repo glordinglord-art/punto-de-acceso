@@ -643,7 +643,7 @@ export default function ClientsPage() {
                             {client.isActive ? "ACTIVO" : "INACTIVO"}
                           </Badge>
                           <Badge variant={anamnesis.cycleStatus === "ACTIVE_CYCLE" ? "success" : "warning"} className="text-[10px] px-2 py-0.5">
-                            {anamnesis.cycleStatus === "ACTIVE_CYCLE" ? "CICLO 120D ACTIVO" : "POR CALIBRAR PACTO"}
+                            {anamnesis.cycleStatus === "ACTIVE_CYCLE" ? "CICLO 90D ACTIVO" : "POR CALIBRAR PACTO"}
                           </Badge>
                           <span
                             className={cn(
@@ -760,7 +760,7 @@ export default function ClientsPage() {
                     </div>
                   </div>
 
-                  {/* Las 4 Metas de 120 Días del Atleta */}
+                  {/* Las 4 Metas de 90 Días del Atleta */}
                   <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
                     <div className="p-2.5 rounded-2xl bg-neutral-50 dark:bg-black/30 border border-neutral-200 dark:border-white/10">
                       <span className="block text-[9px] font-bold uppercase tracking-wider text-emerald-400">

@@ -61,13 +61,14 @@ export class ClinicalAgentController {
   ) {
     // messageId/actionIndex identifican el bloque del chat para marcarlo como
     // aplicado y que no se pueda aplicar dos veces al recargar
-    const { messageId, actionIndex, ...action } = dto;
+    const { messageId, actionIndex, scope, ...action } = dto;
     const result = await this.agentService.executeRoutineAction(
       trainerId,
       action,
       {
         messageId: typeof messageId === 'string' ? messageId : undefined,
         actionIndex: typeof actionIndex === 'number' ? actionIndex : undefined,
+        scope: scope === 'athlete_case' ? 'athlete_case' : 'global',
       },
     );
     return {
@@ -110,6 +111,7 @@ export class ClinicalAgentController {
       athleteId,
       dto.message,
       dto.trainerPrivateNotes,
+      dto.trainerId,
     );
     return {
       success: true,

@@ -64,7 +64,7 @@ export function EvolutionLayersView({
     ? anamnesis.fastedWeighIns
     : [];
 
-  const totalWeeks = routine?.weekCount || 16;
+  const totalWeeks = routine?.weekCount || 12;
   const [selectedWeek, setSelectedWeek] = useState<number>(() => {
     if (workoutLogs.length > 0) {
       const maxLogged = Math.max(...workoutLogs.map((l) => l.weekNumber || 1));
@@ -170,7 +170,7 @@ export function EvolutionLayersView({
           <div>
             <div className="flex items-center gap-2">
               <span className="text-[10px] font-bold uppercase tracking-wider text-sky-400">
-                Línea de Tiempo · 120 Días
+                Línea de Tiempo · 90 Días
               </span>
               <span className="px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/30 text-[10px] font-bold text-amber-300">
                 Semana {selectedWeek} de {totalWeeks}
@@ -200,7 +200,7 @@ export function EvolutionLayersView({
         )}
       </div>
 
-      {/* ── Timeline Navigator (Semanas 1 a 16) ── */}
+      {/* ── Timeline Navigator (Semanas 1 a 12) ── */}
       <div className="space-y-2">
         <div className="flex items-center justify-between text-xs text-neutral-400 px-1">
           <span className="font-bold uppercase tracking-wider text-[11px] text-neutral-300">

@@ -140,7 +140,7 @@ export class UsersController {
   }
 
   /**
-   * 2. Recibir la nueva Radiografía Profunda del Atleta (5 Bloques) y preparar el borrador del Pacto de 120 Días
+   * 2. Recibir la nueva Radiografía Profunda del Atleta (5 Bloques) y preparar el borrador del Pacto de 90 Días
    */
   @Post(':id/discovery')
   @HttpCode(HttpStatus.OK)
@@ -204,12 +204,12 @@ export class UsersController {
 
     const startDate = new Date().toISOString().split('T')[0];
     const endDateObj = new Date();
-    endDateObj.setDate(endDateObj.getDate() + 120);
+    endDateObj.setDate(endDateObj.getDate() + 90);
     const endDate = endDateObj.toISOString().split('T')[0];
 
     const draftHeroPact = currentData.heroPact || {
       status: 'PENDING_MENTOR_REVIEW',
-      cycleDays: 120,
+      cycleDays: 90,
       startDate,
       endDate,
       weightUnit: unit,
@@ -225,7 +225,7 @@ export class UsersController {
           startWeightKg: weightKg,
           targetWeightKg:
             Number(body.targetWeightKg) ||
-            Number((weightKg + weeklyDeltaTarget * 16).toFixed(1)),
+            Number((weightKg + weeklyDeltaTarget * 12).toFixed(1)),
           currentWeightKg: weightKg,
           weeklyDeltaTargetKg: weeklyDeltaTarget,
           startBodyFatPct: Number(body.estimatedBodyFat) || 18,
@@ -234,7 +234,7 @@ export class UsersController {
             (biometricMode === 'deficit' ? 12 : 15),
           why:
             body.biometricWhy ||
-            'Optimizar relación fuerza-peso y composición corporal en 16 semanas.',
+            'Optimizar relación fuerza-peso y composición corporal en 12 semanas (90 días).',
         },
         strength: {
           exerciseName: body.strengthExercise || 'Press Banca con Mancuernas',
@@ -247,7 +247,7 @@ export class UsersController {
               (
                 ((Number(body.strengthTargetWeight) || 40) -
                   (Number(body.strengthCurrentWeight) || 25)) /
-                16
+                12
               ).toFixed(2),
             ) || 1.25,
           why:
@@ -285,7 +285,7 @@ export class UsersController {
             ).toFixed(1),
           ),
           cycleWhy:
-            'Mesociclo Híbrido de 16 semanas: Acumulación (Sem 1-4) → Intensificación (Sem 5-8) → Transferencia (Sem 9-12) → Realización (Sem 13-16).',
+            'Macrociclo Híbrido de 90 días (12 semanas): Acumulación (Sem 1-4) → Intensificación (Sem 5-8) → Realización (Sem 9-12).',
         },
         nutrition: {
           calories: suggestedCalories,
@@ -363,7 +363,7 @@ export class UsersController {
   }
 
   /**
-   * 3. Guardar / Activar el Pacto de los 120 Días (Entrenador o Atleta al dar el SÍ)
+   * 3. Guardar / Activar el Pacto de los 90 Días (Entrenador o Atleta al dar el SÍ)
    */
   @Put(':id/hero-pact')
   @HttpCode(HttpStatus.OK)

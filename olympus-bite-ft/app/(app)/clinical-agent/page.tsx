@@ -38,7 +38,7 @@ export default function ClinicalAgentPage() {
     <div className="space-y-6">
       <Header
         title="Co-Piloto Científico · Vital Fit Labs"
-        subtitle="Cerebro ejecutor del Entrenador: 4 Metas de 120 Días, 3 Pilares, Mapa del Macrociclo y Asignación de Rutinas"
+        subtitle="Cerebro ejecutor del Entrenador: 4 Metas de 90 Días, 3 Pilares, Mapa del Macrociclo y Asignación de Rutinas"
       />
 
       {/* Top Banner with high-ticket badges */}
@@ -53,7 +53,7 @@ export default function ClinicalAgentPage() {
                 Vital Fit Labs · Permisos Ejecutores Activos en Base de Datos
               </p>
               <p className="text-[11px] text-slate-600 dark:text-slate-400">
-                Sincronizado con las Fichas Técnicas, 4 Metas de 120 Días, 3 Pilares (Entreno, Agua/Nutrición, Sueño ±1h) y Volumen Semanal MEV-MAV-MRV.
+                Sincronizado con las Fichas Técnicas, 4 Metas de 90 Días, 3 Pilares (Entreno, Agua/Nutrición, Sueño ±1h) y Volumen Semanal MEV-MAV-MRV.
               </p>
             </div>
           </div>

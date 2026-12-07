@@ -75,7 +75,7 @@ export default function AthleteDiscoveryPage() {
     "sedentary" | "moderate" | "active"
   >("moderate");
 
-  // Bloque 2: Los 4 Objetivos del Mesociclo (120 Días)
+  // Bloque 2: Los 4 Objetivos del Macrociclo (90 Días)
   const [biometricMode, setBiometricMode] = useState<
     "surplus" | "deficit" | "recomp"
   >("surplus");
@@ -242,7 +242,7 @@ export default function AthleteDiscoveryPage() {
       if (res?.data) {
         updateUser(res.data);
       }
-      toast.success("¡Listo! Tus 4 metas de 120 días están activas.");
+      toast.success("¡Listo! Tus 4 metas de 90 días están activas.");
       router.replace("/dashboard");
     } catch (err) {
       toast.error(
@@ -276,11 +276,11 @@ export default function AthleteDiscoveryPage() {
             )}
             <div>
               <p className="text-[10px] font-bold uppercase tracking-[0.22em] text-red-500">
-                TU PLAN DE 4 MESES • PASO {step} DE 5
+                TU PLAN DE 3 MESES (90 DÍAS) • PASO {step} DE 5
               </p>
               <h1 className="text-lg sm:text-xl font-condensed font-bold uppercase tracking-wide text-white">
                 {step === 1 && "1. Tu Punto de Partida"}
-                {step === 2 && "2. Tus 4 Metas para estos 4 Meses"}
+                {step === 2 && "2. Tus 4 Metas para estos 90 Días"}
                 {step === 3 && "3. Tu Entreno y Alimentación"}
                 {step === 4 && "4. Tu Horario de Sueño"}
                 {step === 5 && "5. Resumen de tu Plan"}
@@ -504,7 +504,7 @@ export default function AthleteDiscoveryPage() {
         {step === 2 && (
           <div className="space-y-3.5 animate-in fade-in duration-200">
             <p className="text-xs sm:text-sm text-neutral-300">
-              Elige las 4 metas que vamos a cumplir juntos en estos 4 meses (120 días):
+              Elige las 4 metas que vamos a cumplir juntos en estos 3 meses (90 días):
             </p>
 
             {/* 1. Meta de Peso y Físico */}
@@ -574,7 +574,7 @@ export default function AthleteDiscoveryPage() {
             <div className="p-3.5 rounded-2xl bg-white/[0.03] border border-white/10 space-y-2.5">
               <span className="text-xs font-bold uppercase tracking-wider text-amber-400 flex items-center gap-1.5">
                 <Dumbbell className="w-4 h-4" />
-                2. Objetivo de Fuerza (4 Meses)
+                2. Objetivo de Fuerza (3 Meses · 90 Días)
               </span>
 
               <div className="flex flex-wrap gap-1.5">
@@ -618,7 +618,7 @@ export default function AthleteDiscoveryPage() {
                 </div>
                 <div className="p-2.5 rounded-xl bg-black/40 border border-amber-500/40">
                   <span className="block text-[10px] text-amber-400 uppercase font-bold">
-                    Meta Mes 4 ({weightUnit})
+                    Meta Mes 3 ({weightUnit})
                   </span>
                   <input
                     type="number"
@@ -670,7 +670,7 @@ export default function AthleteDiscoveryPage() {
                 </div>
                 <div className="p-2.5 rounded-xl bg-black/40 border border-sky-500/40">
                   <span className="block text-[10px] text-sky-400 uppercase font-bold">
-                    Meta Mes 4
+                    Meta Mes 3
                   </span>
                   <input
                     type="text"
@@ -947,7 +947,7 @@ export default function AthleteDiscoveryPage() {
               <div className="pt-1">
                 <div className="flex items-center justify-between mb-1.5">
                   <span className="text-xs font-bold text-neutral-300">
-                    Nivel de compromiso para estos 120 días:
+                    Nivel de compromiso para estos 90 días:
                   </span>
                   <span className="text-sm font-black text-red-400">
                     {commitmentScore} / 10
@@ -974,7 +974,7 @@ export default function AthleteDiscoveryPage() {
                 Tu Plan Inicial para Revisar con tu Entrenador
               </div>
               <p className="text-xs text-neutral-300 leading-relaxed">
-                Tu Entrenador revisará estas metas contigo para ajustarlas y acompañarte semana a semana durante estos <strong>120 días</strong>:
+                Tu Entrenador revisará estas metas contigo para ajustarlas y acompañarte semana a semana durante estos <strong>90 días</strong>:
               </p>
             </div>
 
@@ -1080,7 +1080,7 @@ export default function AthleteDiscoveryPage() {
             <span>
               {submitting
                 ? "Guardando tu plan..."
-                : "🚀 Empezar Mis 120 Días"}
+                : "🚀 Empezar Mis 90 Días"}
             </span>
           </button>
         )}

@@ -11,6 +11,7 @@ export interface User {
   role: "super_admin" | "admin" | "trainer" | "client";
   avatarUrl: string | null;
   phone: string | null;
+  trainerId?: string | null;
   gymId?: string | null;
   branchId?: string | null;
   gymName?: string | null;

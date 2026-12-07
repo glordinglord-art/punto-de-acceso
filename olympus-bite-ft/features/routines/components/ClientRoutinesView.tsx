@@ -59,7 +59,7 @@ export function ClientRoutinesView({ initialRoutineId, onBack }: ClientRoutinesV
       const res = await routinesService.getByClient(user.id);
       const data = res.data ?? [];
       setRoutines(data);
-      // Auto-cálculo de la semana activa según el pacto de 120 días
+      // Auto-cálculo de la semana activa según el pacto de 90 días
       const heroPact = user?.anamnesisData?.heroPact;
       const startStr =
         heroPact?.startDate ||

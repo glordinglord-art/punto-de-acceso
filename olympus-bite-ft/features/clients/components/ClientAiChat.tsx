@@ -1,6 +1,12 @@
 import { useState, useEffect, useRef } from "react";
 import { Button } from "@/shared/components/ui/Button";
-import { clinicalAgentService } from "@/features/clinical-agent/services/clinical-agent.service";
+import { useAuth } from "@/features/auth/hooks/useAuth";
+import {
+  clinicalAgentService,
+  parseRoutineActions,
+  type ExecuteActionResult,
+} from "@/features/clinical-agent/services/clinical-agent.service";
+import { ClinicalRoutineProposalCard } from "@/features/clinical-agent/components/ClinicalRoutineProposalCard";
 import type { User } from "@/shared/types/common.types";
 import ReactMarkdown from "react-markdown";
 import {
@@ -12,6 +18,7 @@ import {
   FileText,
   Save,
   Stethoscope,
+  CheckCheck,
 } from "lucide-react";
 import { useConfirm } from "@/shared/contexts/ConfirmContext";
 import { toast } from "react-hot-toast";
@@ -22,6 +29,7 @@ interface ClientAiChatProps {
 }
 
 interface Message {
+  id: string;
   role: "user" | "ai";
   content: string;
 }
@@ -29,44 +37,48 @@ interface Message {
 const CLINICAL_WORKFLOW_STEPS = [
   {
     step: "Paso 1",
-    label: "🎯 1. Fijar Acuerdo 4 Metas + 3 Pilares",
+    label: "🎯 1. Propuesta 4 Metas (90 Días) + Nutrición",
     prompt:
-      "Analiza el perfil actual de este Atleta y propón el Acuerdo de las 4 Metas de 120 Días (Biométrico, Fuerza, Dominio Corporal y Aeróbico) junto con sus metas de Agua y Calorías/Proteína. Ejecuta los comandos update_hero_pact y update_nutrition para dejarlo guardado en su Ficha Técnica.",
+      "Analiza el perfil actual de este Atleta y prepárame las propuestas para calibrar sus 4 Metas del Bloque de 90 Días (Biométrica, Fuerza, Dominio Corporal y Aeróbica) junto con sus metas de Calorías, Macros y Litros de Agua diarios para autorizarlas en su Ficha Técnica.",
     badgeClass:
       "bg-amber-500/15 hover:bg-amber-500/25 border-amber-500/40 text-amber-200",
   },
   {
     step: "Paso 2",
-    label: "🗺️ 2. Crear Mapa del Macrociclo (120 Días)",
+    label: "🗺️ 2. Diseñar Mapa del Macrociclo (90 Días)",
     prompt:
-      "Con base en sus 4 Metas de 120 Días, diseña el Mapa del Macrociclo dividido en 3 Mesociclos de 4 semanas (progresión MEV -> MAV -> Peaking/Descarga) y guárdalo directamente en su Ficha Técnica emitiendo el comando save_macrocycle_map.",
+      "Con base en sus 4 Metas de 90 Días, diseña el Mapa del Macrociclo de 12 Semanas dividido en 3 Mesociclos de 4 semanas (MEV -> MAV -> Récords/Descarga) y prepáralo para guardarlo en su Ficha Técnica.",
     badgeClass:
       "bg-cyan-500/15 hover:bg-cyan-500/25 border-cyan-500/40 text-cyan-200",
   },
   {
     step: "Paso 3",
-    label: "⚡ 3. Crear y Asignar Rutina Activa en BD",
+    label: "⚡ 3. Crear y Activar Rutina del Mesociclo",
     prompt:
-      "Crea y ASIGNA inmediatamente en la base de datos la Rutina Activa del Mesociclo actual (4 días por semana, respetando la Jerarquía Híbrida: 1º Dominio Corporal, 2º Compuestos Pesados, 3º Hipertrofia MAV 10-16 series/sem, 4º Aeróbico) emitiendo obligatoriamente el comando create_and_assign_routine al final.",
+      "Diseña la Rutina Completa del Mesociclo actual (4 semanas, respetando sus lesiones, equipamiento, Jerarquía Híbrida y Zona MAV 10-18 series/sem) y prepárala lista para autorizar y activar en su perfil.",
     badgeClass:
       "bg-emerald-500/20 hover:bg-emerald-500/30 border-emerald-500/50 text-emerald-200 shadow-sm shadow-emerald-500/10",
   },
 ];
 
 const CASE_PROMPTS = [
-  "📐 Audita sus series efectivas semanales (MEV-MAV-MRV) y dime si hay volumen basura o déficit",
-  "⚖️ Evalúa su ritmo de pesaje en ayunas (+0.25 o -0.50 kg/sem) y sugiere ajuste calórico",
-  "🌙 Analiza su regularidad de sueño (±1h), hidratación y recuperación del SNC",
-  "📝 Redacta y publica su Reporte Semanal de esta semana con base en sus 3 pilares",
+  "🧠 Debatamos su caso: audita sus series (MEV-MAV-MRV), adherencia nutricional y sueño antes de tocar nada",
+  "🥗 Evalúa su ritmo de peso en ayunas y prepárame un ajuste de calorías, macros y agua",
+  "🩺 Revisa su perfil general, lesiones y horario de sueño (±1h) y dime qué deberíamos ajustar",
+  "📝 Redacta y prepárame la Carta / Reporte Semanal con su misión para la próxima semana",
 ];
 
 export function ClientAiChat({ client, onAthleteUpdated }: ClientAiChatProps) {
+  const { user } = useAuth();
+  const effectiveTrainerId = user?.id || client.trainerId || client.id;
+
   const [messages, setMessages] = useState<Message[]>([]);
   const [privateNotes, setPrivateNotes] = useState<string>("");
   const [savingNotes, setSavingNotes] = useState(false);
   const [input, setInput] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const [isFetchingHistory, setIsFetchingHistory] = useState(true);
+  const [batchSignals, setBatchSignals] = useState<Record<string, number>>({});
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
   const scrollToBottom = () => {
@@ -75,7 +87,7 @@ export function ClientAiChat({ client, onAthleteUpdated }: ClientAiChatProps) {
 
   useEffect(() => {
     scrollToBottom();
-  }, [messages]);
+  }, [messages, isLoading]);
 
   useEffect(() => {
     const fetchHistory = async () => {
@@ -87,13 +99,18 @@ export function ClientAiChat({ client, onAthleteUpdated }: ClientAiChatProps) {
         const historyMsgs = res?.data?.messages || [];
         if (historyMsgs.length > 0) {
           setMessages(
-            historyMsgs.map((m) => ({ role: m.role, content: m.content })),
+            historyMsgs.map((m) => ({
+              id: m.id,
+              role: m.role,
+              content: m.content,
+            })),
           );
         } else {
           setMessages([
             {
+              id: "welcome-msg",
               role: "ai",
-              content: `🔒 **Memoria Clínica Privada de ${client.name} activada.**\n\nEste espacio es **100% confidencial para ti como Entrenador** (el atleta jamás ve esta conversación ni tus notas clínicas).\n\nTengo cargados en vivo sus **4 Objetivos de 120 Días**, su **Volumen Semanal por Músculo (MEV-MAV-MRV)**, sus **pesajes en ayunas**, **litros de agua** y **regularidad de sueño (±1h)**.\n\nPodemos discutir hipótesis clínicas, guardar acuerdos en su bitácora privada o ejecutar ajustes directos en su rutina y metas.`,
+              content: `🔒 **Expediente Clínico Privado de ${client.name} activado.**\n\nEste espacio es **100% confidencial para ti como Entrenador**. Tengo cargados en vivo su **Perfil General y Lesiones**, sus **4 Metas de 90 Días (12 Semanas)**, sus **Calorías, Macros y Agua**, su **Horario de Sueño (±1h)** y su **Rutina con historial real de cargas**.\n\nPodemos **debatir libremente cualquier hipótesis** sin modificar nada, y en el instante en que me pidas un cambio (de rutina, nutrición, sueño o datos del usuario) te prepararé la tarjeta lista para que la **autorices con un clic**.`,
             },
           ]);
         }
@@ -122,8 +139,9 @@ export function ClientAiChat({ client, onAthleteUpdated }: ClientAiChatProps) {
       await clinicalAgentService.clearAthleteCaseHistory(client.id);
       setMessages([
         {
+          id: `reset-${Date.now()}`,
           role: "ai",
-          content: `🔒 **Memoria de chat reiniciada para ${client.name}.** Tu bitácora clínica privada sigue activa. ¿Qué aspecto de su progreso analizamos hoy?`,
+          content: `🔒 **Chat reiniciado para ${client.name}.** Tu bitácora clínica privada sigue intacta. ¿Qué aspecto de su bloque de 90 días analizamos o ajustamos hoy?`,
         },
       ]);
     } catch (e) {
@@ -137,16 +155,22 @@ export function ClientAiChat({ client, onAthleteUpdated }: ClientAiChatProps) {
     setSavingNotes(true);
     try {
       const res = await clinicalAgentService.sendAthleteCaseMessage(client.id, {
+        trainerId: effectiveTrainerId,
         message:
-          "Actualicé la bitácora clínica privada del atleta. Confirma que la tienes en memoria y dame un diagnóstico breve de 3 líneas.",
+          "Actualicé manualmente la bitácora clínica privada del atleta. Confirma que la tienes en memoria y dame una síntesis diagnóstica breve de 3 líneas (sin emitir acciones aún).",
         trainerPrivateNotes: privateNotes,
       });
       if (res?.data?.reply) {
         setMessages((prev) => [
           ...prev,
-          { role: "ai", content: res.data.reply },
+          {
+            id: res.data.messageId || `notes-${Date.now()}`,
+            role: "ai",
+            content: res.data.reply,
+          },
         ]);
       }
+      onAthleteUpdated?.();
       toast.success("🔒 Bitácora clínica privada guardada en la ficha");
     } catch {
       toast.error("No se pudo guardar la bitácora clínica");
@@ -160,11 +184,16 @@ export function ClientAiChat({ client, onAthleteUpdated }: ClientAiChatProps) {
     if (!userMessage || isLoading) return;
 
     if (!customPrompt) setInput("");
-    setMessages((prev) => [...prev, { role: "user", content: userMessage }]);
+    const tempUserId = `temp-user-${Date.now()}`;
+    setMessages((prev) => [
+      ...prev,
+      { id: tempUserId, role: "user", content: userMessage },
+    ]);
     setIsLoading(true);
 
     try {
       const res = await clinicalAgentService.sendAthleteCaseMessage(client.id, {
+        trainerId: effectiveTrainerId,
         message: userMessage,
         trainerPrivateNotes: privateNotes,
       });
@@ -173,39 +202,45 @@ export function ClientAiChat({ client, onAthleteUpdated }: ClientAiChatProps) {
       }
       const replyContent =
         res?.data?.reply ||
-        "Diagnóstico procesado en la memoria clínica del atleta.";
+        "Diagnóstico procesado en el expediente clínico del atleta.";
       setMessages((prev) => [
         ...prev,
         {
+          id: res?.data?.messageId || `ai-${Date.now()}`,
           role: "ai",
           content: replyContent,
         },
       ]);
-      if (
-        replyContent.includes("⚡") ||
-        replyContent.includes("🗺️") ||
-        replyContent.includes("Rutina Creada y Asignada") ||
-        replyContent.includes("Mapa del Macrociclo") ||
-        replyContent.includes("Pacto de 120 Días")
-      ) {
-        toast.success(
-          "⚡ Vital Fit Labs ejecutó y guardó los cambios en la Base de Datos",
-        );
-        onAthleteUpdated?.();
-      }
     } catch (error) {
       console.error("Clinical Case AI Error:", error);
-      setMessages((prev) => [
-        ...prev,
-        {
-          role: "ai",
-          content:
-            "❌ Ocurrió un error consultando al Agente Clínico. Verifica la conexión del servidor.",
-        },
-      ]);
+      setMessages((prev) => prev.filter((m) => m.id !== tempUserId));
+      if (!customPrompt) setInput(userMessage);
+      toast.error(
+        "No se pudo conectar con el Agente Clínico. Tu mensaje sigue en la barra para reintentar.",
+      );
     } finally {
       setIsLoading(false);
     }
+  };
+
+  const handleActionApplied = (
+    followUpMessage?: string,
+    resultData?: ExecuteActionResult,
+  ) => {
+    if (resultData?.trainerPrivateNotes !== undefined) {
+      setPrivateNotes(String(resultData.trainerPrivateNotes));
+    }
+    if (followUpMessage) {
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `followup-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          role: "ai",
+          content: followUpMessage,
+        },
+      ]);
+    }
+    onAthleteUpdated?.();
   };
 
   return (
@@ -217,16 +252,16 @@ export function ClientAiChat({ client, onAthleteUpdated }: ClientAiChatProps) {
             <Stethoscope className="w-4 h-4" />
           </div>
           <div>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
               <h3 className="text-sm font-condensed font-black uppercase tracking-wider text-white">
-                Expediente & Memoria Clínica IA: {client.name}
+                Agente Clínico & Expediente 360°: {client.name}
               </h3>
               <span className="inline-flex items-center gap-1 rounded-md bg-amber-500/15 border border-amber-500/30 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-amber-300">
-                <Lock className="w-2.5 h-2.5" /> Privado Entrenador (Oculto al Atleta)
+                <Lock className="w-2.5 h-2.5" /> Privado Entrenador · Ejecución con Permiso
               </span>
             </div>
             <p className="text-[11px] text-neutral-400">
-              Discute el caso con el Agente Clínico, guarda hallazgos biomecánicos y ejecuta cambios en su rutina o metas.
+              Debate libremente y autoriza en 1 clic cambios en rutina, nutrición, agua, sueño, lesiones o datos generales.
             </p>
           </div>
         </div>
@@ -261,19 +296,19 @@ export function ClientAiChat({ client, onAthleteUpdated }: ClientAiChatProps) {
           rows={2}
           value={privateNotes}
           onChange={(e) => setPrivateNotes(e.target.value)}
-          placeholder="Escribe aquí observaciones privadas del atleta (ej. molestia leve en hombro derecho al bajar de RIR 1, responde mejor a frecuencia 2 en pierna, tiende a subestimar calorías el fin de semana)..."
+          placeholder="Observaciones privadas (ej. molestia en hombro derecho a RIR 1, responde mejor a frecuencia 2 en pierna, intolerancia a lactosa)..."
           className="w-full rounded-xl bg-black/50 border border-white/10 px-3 py-2 text-xs text-white placeholder-neutral-500 focus:border-cyan-500/50 focus:outline-none"
         />
       </div>
 
-      {/* Ruta Ejecutora en 3 Pasos: Acuerdo 4 Metas -> Mapa del Macrociclo -> Asignar Rutina en BD */}
+      {/* Ruta Ejecutora del Ciclo de 90 Días (12 Semanas · 3 Mesociclos) */}
       <div className="px-3.5 py-2.5 bg-gradient-to-r from-emerald-950/30 via-cyan-950/30 to-amber-950/20 border-b border-white/10 space-y-2">
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between flex-wrap gap-1">
           <span className="text-[10px] font-bold uppercase tracking-widest text-emerald-300">
-            ⚡ Flujo Ejecutor Vital Fit Labs (1 Clic — Guarda y Asigna en Base de Datos):
+            ⚡ Arquitectura 90 Días (12 Semanas — Prepara Propuesta para tu Autorización):
           </span>
           <span className="text-[10px] text-neutral-400">
-            1º Objetivos ➔ 2º Mapa Macrociclo ➔ 3º Asignar Rutina
+            1º Metas y Nutrición ➔ 2º Macrociclo (3 Mesos) ➔ 3º Activar Rutina
           </span>
         </div>
         <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
@@ -291,7 +326,7 @@ export function ClientAiChat({ client, onAthleteUpdated }: ClientAiChatProps) {
         </div>
       </div>
 
-      {/* Botones Rápidos de Discusión Clínica */}
+      {/* Botones Rápidos de Debate y Ajustes */}
       <div className="px-3.5 py-2 bg-black/40 border-b border-white/5 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
         {CASE_PROMPTS.map((prompt, i) => (
           <button
@@ -306,47 +341,105 @@ export function ClientAiChat({ client, onAthleteUpdated }: ClientAiChatProps) {
         ))}
       </div>
 
-      {/* Historial de Discusión Clínica */}
-      <div className="h-[340px] overflow-y-auto p-4 space-y-4 custom-scrollbar scroll-smooth">
+      {/* Historial de Discusión Clínica + Tarjetas de Autorización */}
+      <div className="h-[460px] overflow-y-auto p-4 space-y-4 custom-scrollbar scroll-smooth">
         {isFetchingHistory ? (
           <div className="flex flex-col justify-center items-center h-full text-neutral-400 space-y-3">
             <Sparkles className="w-7 h-7 animate-pulse text-cyan-400" />
             <span className="text-xs font-condensed font-bold uppercase tracking-widest">
-              Cargando expediente clínico privado...
+              Cargando expediente clínico 360°...
             </span>
           </div>
         ) : (
-          messages.map((msg, idx) => (
-            <div
-              key={idx}
-              className={`flex items-start gap-3 ${
-                msg.role === "user" ? "flex-row-reverse" : "flex-row"
-              }`}
-            >
+          messages.map((msg) => {
+            const isUser = msg.role === "user";
+            const { actions, cleanText } = isUser
+              ? { actions: [], cleanText: msg.content }
+              : parseRoutineActions(msg.content);
+            const pendingCount = actions.filter(
+              (a) => a.status === "pending",
+            ).length;
+
+            return (
               <div
-                className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border ${
-                  msg.role === "user"
-                    ? "bg-red-500/20 border-red-500/30 text-red-300"
-                    : "bg-cyan-500/20 border-cyan-500/30 text-cyan-300"
+                key={msg.id}
+                className={`flex items-start gap-3 ${
+                  isUser ? "flex-row-reverse" : "flex-row"
                 }`}
               >
-                {msg.role === "user" ? (
-                  <UserCircle className="w-4 h-4" />
-                ) : (
-                  <Stethoscope className="w-4 h-4" />
-                )}
+                <div
+                  className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border ${
+                    isUser
+                      ? "bg-amber-500/20 border-amber-500/30 text-amber-300"
+                      : "bg-cyan-500/20 border-cyan-500/30 text-cyan-300"
+                  }`}
+                >
+                  {isUser ? (
+                    <UserCircle className="w-4 h-4" />
+                  ) : (
+                    <Stethoscope className="w-4 h-4" />
+                  )}
+                </div>
+
+                <div
+                  className={`max-w-[90%] w-fit rounded-2xl p-3.5 text-xs leading-relaxed shadow-sm ${
+                    isUser
+                      ? "bg-amber-500/15 border border-amber-500/30 text-white rounded-tr-none"
+                      : "bg-[#131824] text-neutral-200 border border-white/10 rounded-tl-none"
+                  }`}
+                >
+                  {cleanText && (
+                    <div className="prose prose-sm prose-invert max-w-none">
+                      <ReactMarkdown>{cleanText}</ReactMarkdown>
+                    </div>
+                  )}
+
+                  {pendingCount >= 2 && (
+                    <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2">
+                      <span className="text-[11px] font-bold text-emerald-200">
+                        ⚡ {pendingCount} propuestas listas para este expediente
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setBatchSignals((prev) => ({
+                            ...prev,
+                            [msg.id]: (prev[msg.id] || 0) + 1,
+                          }))
+                        }
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 px-3 py-1.5 text-[11px] font-black uppercase tracking-wider text-slate-950 transition cursor-pointer"
+                      >
+                        <CheckCheck className="w-3.5 h-3.5" />
+                        Autorizar Todas ({pendingCount})
+                      </button>
+                    </div>
+                  )}
+
+                  {actions.length > 0 && (
+                    <div className="mt-2 space-y-3">
+                      {actions.map((act) => (
+                        <ClinicalRoutineProposalCard
+                          key={`${msg.id}-${act.index}`}
+                          actionData={{
+                            ...act.data,
+                            clientId: act.data.clientId || client.id,
+                            clientName: act.data.clientName || client.name,
+                          }}
+                          status={act.status}
+                          messageId={msg.id}
+                          actionIndex={act.index}
+                          trainerId={effectiveTrainerId}
+                          scope="athlete_case"
+                          forceApplySignal={batchSignals[msg.id] || 0}
+                          onApplied={handleActionApplied}
+                        />
+                      ))}
+                    </div>
+                  )}
+                </div>
               </div>
-              <div
-                className={`max-w-[85%] rounded-2xl p-3.5 text-xs leading-relaxed shadow-sm ${
-                  msg.role === "user"
-                    ? "bg-red-600/20 border border-red-500/30 text-white rounded-tr-none"
-                    : "bg-[#131824] text-neutral-200 border border-white/10 rounded-tl-none prose prose-sm prose-invert max-w-none"
-                }`}
-              >
-                <ReactMarkdown>{msg.content}</ReactMarkdown>
-              </div>
-            </div>
-          ))
+            );
+          })
         )}
 
         {isLoading && (
@@ -355,7 +448,7 @@ export function ClientAiChat({ client, onAthleteUpdated }: ClientAiChatProps) {
               <Sparkles className="w-4 h-4 animate-spin" />
             </div>
             <div className="bg-[#131824] rounded-2xl rounded-tl-none px-4 py-3 text-xs text-cyan-300 border border-white/10">
-              Analizando telemetría, volumen semanal MEV-MAV-MRV y bitácora privada...
+              Analizando expediente 360°, telemetría de 90 días y validando cambios contra base de datos...
             </div>
           </div>
         )}
@@ -370,7 +463,7 @@ export function ClientAiChat({ client, onAthleteUpdated }: ClientAiChatProps) {
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => e.key === "Enter" && handleSend()}
-            placeholder={`Discute el caso de ${client.name} o pídele al Agente Clínico ejecutar un ajuste...`}
+            placeholder={`Debate el caso de ${client.name} o pídele modificar rutina, calorías, agua, sueño, lesiones o metas de 90 días...`}
             className="w-full bg-white/5 text-white border border-white/10 focus:border-cyan-500/50 rounded-xl pl-4 pr-12 py-3 text-xs focus:outline-none transition-all placeholder-neutral-500"
             disabled={isLoading}
           />
