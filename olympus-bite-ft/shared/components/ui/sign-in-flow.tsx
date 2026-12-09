@@ -322,9 +322,12 @@ const ShaderMaterial = ({
   );
 };
 
-const Shader: React.FC<ShaderProps> = ({ source, uniforms, maxFps = 60 }) => {
+const Shader: React.FC<ShaderProps> = ({ source, uniforms, maxFps = 30 }) => {
   return (
-    <Canvas className="absolute inset-0 h-full w-full pointer-events-none">
+    <Canvas
+      dpr={[1, 1.5]}
+      className="absolute inset-0 h-full w-full pointer-events-none"
+    >
       <ShaderMaterial source={source} uniforms={uniforms} maxFps={maxFps} />
     </Canvas>
   );

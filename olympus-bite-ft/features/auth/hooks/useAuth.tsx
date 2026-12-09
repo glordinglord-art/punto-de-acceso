@@ -3,6 +3,7 @@
 import { useState, useEffect, createContext, useContext } from 'react';
 import type { AuthResponse } from '../types/auth.types';
 import { isAdmin, isSuperAdmin } from '@/shared/types/common.types';
+import { getApiBaseUrl } from '@/shared/lib/api';
 
 interface AuthState {
   user: AuthResponse['user'] | null;
@@ -41,8 +42,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         if (savedMode) setActiveModeState(savedMode);
 
         // Fetch fresh profile in the background to update role and assignments
-        const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3000';
-        const baseUrl = apiUrl.endsWith('/api/v1') ? apiUrl : `${apiUrl.replace(/\/$/, '')}/api/v1`;
+        const baseUrl = getApiBaseUrl();
         fetch(`${baseUrl}/users/${parsedUser.id}`, {
           headers: { Authorization: `Bearer ${savedToken}` },
         })

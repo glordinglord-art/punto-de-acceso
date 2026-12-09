@@ -127,19 +127,17 @@ a {
   font-variant-numeric: tabular-nums;
 }
 
-/* Smooth page transitions */
+/* Smooth page transitions without leaving a transform stacking trap on <main> */
 main {
-  animation: fadeIn 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+  animation: fadeIn 0.22s ease-out;
 }
 
 @keyframes fadeIn {
   from {
     opacity: 0;
-    transform: translateY(3px);
   }
   to {
     opacity: 1;
-    transform: translateY(0);
   }
 }
 

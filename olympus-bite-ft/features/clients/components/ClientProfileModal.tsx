@@ -159,13 +159,12 @@ export function ClientProfileModal({
     );
 
     const bio = pact.objectives?.biometric || {};
+    const dg = (activeUser.dietaryGoal || "").toLowerCase();
     const mode =
       bio.mode ||
-      (activeUser.dietaryGoal === "weight_loss" ||
-      activeUser.dietaryGoal === "deficit"
+      (dg.includes("loss") || dg.includes("deficit") || dg.includes("defin")
         ? "deficit"
-        : activeUser.dietaryGoal === "recomposition" ||
-            activeUser.dietaryGoal === "recomposicion"
+        : dg.includes("recomp") || dg.includes("manten") || dg.includes("maintain")
           ? "recomp"
           : "surplus");
     setBiometricMode(mode);

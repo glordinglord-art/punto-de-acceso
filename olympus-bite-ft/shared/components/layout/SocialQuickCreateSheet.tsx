@@ -62,12 +62,14 @@ export function SocialQuickCreateSheet() {
       ? (user.anamnesisData as {
           heroPact?: {
             pillars?: {
+              nutrition?: { waterLitersTarget?: number };
               recovery?: { targetBedtime?: string; targetWakeTime?: string };
             };
           };
         })
       : undefined;
   const pactRecovery = anamnesisObj?.heroPact?.pillars?.recovery || {};
+  const pactWaterTarget = anamnesisObj?.heroPact?.pillars?.nutrition?.waterLitersTarget;
   const [bedtime, setBedtime] = useState<string>(
     pactRecovery.targetBedtime || "22:30",
   );
@@ -207,9 +209,9 @@ export function SocialQuickCreateSheet() {
 
   if (!user) return null;
 
-  const targetWaterLiters = Number(
-    ((((user.weight || 72) * 35 + 500) / 1000)).toFixed(1),
-  );
+  const targetWaterLiters =
+    Number(pactWaterTarget) ||
+    Number(((((user.weight || 72) * 35 + 500) / 1000)).toFixed(1));
   const currentLiters = Number((waterGlasses * 0.25).toFixed(2));
   const sleepPreviewHours = calcSleepHours(bedtime, wakeTime);
 

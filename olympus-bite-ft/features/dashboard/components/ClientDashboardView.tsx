@@ -137,9 +137,54 @@ export function ClientDashboardView() {
     }
   };
 
-  const targets = useMemo(() => calculateNutritionTargets(user), [user]);
+  const pactMeta = useMemo(() => {
+    const anam =
+      user?.anamnesisData && typeof user.anamnesisData === 'object'
+        ? (user.anamnesisData as {
+            heroPact?: {
+              objectives?: {
+                biometric?: {
+                  mode?: string;
+                  title?: string;
+                  targetWeightKg?: number;
+                };
+              };
+              pillars?: {
+                nutrition?: {
+                  calories?: number;
+                  protein?: number;
+                  carbs?: number;
+                  fats?: number;
+                  waterLitersTarget?: number;
+                  nutritionWhy?: string;
+                };
+              };
+            };
+            weeklyReports?: Array<{ weekNumber?: number; nextWeekFocus?: string }>;
+          })
+        : {};
+    const nut = anam.heroPact?.pillars?.nutrition;
+    const bio = anam.heroPact?.objectives?.biometric;
+    const reports = Array.isArray(anam.weeklyReports) ? anam.weeklyReports : [];
+    const latestReport = reports.length > 0 ? reports[reports.length - 1] : null;
+    return { nut, bio, latestReport };
+  }, [user]);
+
+  const targets = useMemo(() => {
+    const base = calculateNutritionTargets(user);
+    return {
+      ...base,
+      calories: user?.targetCalories || pactMeta.nut?.calories || base.calories,
+      protein: user?.targetProtein || pactMeta.nut?.protein || base.protein,
+      carbs: user?.targetCarbs || pactMeta.nut?.carbs || base.carbs,
+      fat: user?.targetFats || pactMeta.nut?.fats || base.fat,
+    };
+  }, [user, pactMeta.nut]);
+
   const weightKg = user?.weight || 72;
-  const targetWaterLiters = Number(((weightKg * 35 + 500) / 1000).toFixed(1));
+  const targetWaterLiters =
+    Number(pactMeta.nut?.waterLitersTarget) ||
+    Number(((weightKg * 35 + 500) / 1000).toFixed(1));
 
   const consumedNutrition = useMemo(() => {
     if (meals.length > 0) {
@@ -494,6 +539,45 @@ export function ClientDashboardView() {
             )
           }
         />
+
+        {/* ── PROACTIVE COACH STRATEGY CAPSULE (OPENS PAUSED FOR CALM READING) ── */}
+        {(pactMeta.latestReport?.nextWeekFocus ||
+          pactMeta.nut?.nutritionWhy ||
+          pactMeta.bio?.title) && (
+          <button
+            type="button"
+            onClick={() =>
+              window.dispatchEvent(
+                new CustomEvent('open-athlete-story', {
+                  detail: { id: 'coach', paused: true },
+                }),
+              )
+            }
+            className="w-full rounded-2xl bg-gradient-to-r from-cyan-500/12 via-[#121622] to-[#10131c] border border-cyan-400/25 px-4 py-3 flex items-center justify-between gap-3 text-left transition active:scale-[0.99] cursor-pointer"
+          >
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <span className="w-2 h-2 rounded-full bg-cyan-400 animate-pulse shrink-0" />
+                <span className="text-[10px] font-mono font-black uppercase tracking-widest text-cyan-300 truncate">
+                  {pactMeta.bio?.title ||
+                    (pactMeta.bio?.mode === 'surplus'
+                      ? 'Fase Activa · Superávit Limpio'
+                      : pactMeta.bio?.mode === 'deficit'
+                        ? 'Fase Activa · Definición'
+                        : 'Estrategia de tu Coach')}
+                  {' · '}
+                  {targets.calories.toLocaleString('es')} kcal · {targetWaterLiters}L
+                </span>
+              </div>
+              <p className="text-xs text-neutral-300 truncate mt-0.5">
+                {pactMeta.latestReport?.nextWeekFocus ||
+                  pactMeta.nut?.nutritionWhy ||
+                  'Toca para leer con calma la nota completa de tu Coach'}
+              </p>
+            </div>
+            <ChevronRight className="w-4 h-4 text-cyan-300 shrink-0" />
+          </button>
+        )}
 
         {/* ═════════════════════════════════════════════════════════
             2. HORIZONTAL 7-DAY STRIP (FITIA STYLE)

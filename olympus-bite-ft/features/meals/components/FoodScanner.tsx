@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useRef } from "react";
+import { useState, useRef, useEffect } from "react";
 import { Button } from "@/shared/components/ui/Button";
 import { Input } from "@/shared/components/ui/Input";
 import { Card } from "@/shared/components/ui/Card";
@@ -34,6 +34,7 @@ interface FoodScannerProps {
   userId: string;
   onMealSaved: () => void;
   defaultMealType?: string;
+  initialMode?: "choose" | "scan" | "manual";
   onAnalyzeBackground?: (images: string[], text: string, mealType: string) => void;
 }
 
@@ -77,9 +78,10 @@ export function FoodScanner({
   userId,
   onMealSaved,
   defaultMealType = "breakfast",
+  initialMode = "scan",
   onAnalyzeBackground,
 }: FoodScannerProps) {
-  const [mode, setMode] = useState<Mode>("choose");
+  const [mode, setMode] = useState<Mode>(initialMode);
 
   /* ─── Scan state ────────────────────────── */
   const [imagesBase64, setImagesBase64] = useState<string[]>([]);
@@ -88,6 +90,9 @@ export function FoodScanner({
   const [analysis, setAnalysis] = useState<FoodAnalysis | null>(null);
   const [savingFromScan, setSavingFromScan] = useState(false);
   const [scanMealType, setScanMealType] = useState<string>(defaultMealType);
+  useEffect(() => {
+    setScanMealType(defaultMealType);
+  }, [defaultMealType]);
   const [scanName, setScanName] = useState("");
   const { user } = useAuth();
   const [scanDate, setScanDate] = useState(() => getLocalDateString());
@@ -554,11 +559,11 @@ export function FoodScanner({
       <div className="space-y-4 py-1 animate-in fade-in duration-300 text-white">
         <button
           type="button"
-          onClick={() => setMode("choose")}
-          className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-cyan-400 hover:text-cyan-300 py-1"
+          onClick={() => setMode("scan")}
+          className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-cyan-400 hover:text-cyan-300 py-1 cursor-pointer"
         >
           <ChevronLeft className="w-4 h-4" />
-          <span>Volver al selector</span>
+          <span>Volver a foto / voz</span>
         </button>
 
         <Input
@@ -655,26 +660,26 @@ export function FoodScanner({
   /* ─── 4. Scan mode ─────────────────────────── */
   return (
     <div className="space-y-4 py-1 animate-in fade-in duration-300 text-white">
-      <div className="flex items-center justify-between">
-        <button
-          type="button"
-          onClick={() => {
-            setMode("choose");
-            setImagesBase64([]);
-            setAnalysis(null);
-            setUserDescription("");
-          }}
-          className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-cyan-400 hover:text-cyan-300 py-1"
-        >
-          <ChevronLeft className="w-4 h-4" />
-          <span>Volver</span>
-        </button>
+      <div className="flex items-center justify-between gap-2">
+        <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-cyan-300">
+          <Sparkles className="w-3.5 h-3.5 text-cyan-400" />
+          <span>Foto, voz o texto rápido</span>
+        </span>
 
-        {imagesBase64.length > 0 && !analysis && (
-          <span className="text-xs font-mono text-cyan-300 bg-cyan-500/10 px-2.5 py-0.5 rounded-full border border-cyan-500/20">
-            {imagesBase64.length}/4 fotos
-          </span>
-        )}
+        <div className="flex items-center gap-2">
+          {imagesBase64.length > 0 && !analysis && (
+            <span className="text-xs font-mono text-cyan-300 bg-cyan-500/10 px-2.5 py-0.5 rounded-full border border-cyan-500/20">
+              {imagesBase64.length}/4 fotos
+            </span>
+          )}
+          <button
+            type="button"
+            onClick={() => setMode("manual")}
+            className="text-[11px] font-bold uppercase tracking-wider text-neutral-400 hover:text-white px-2.5 py-1 rounded-lg bg-white/[0.05] border border-white/10 transition cursor-pointer"
+          >
+            Manual →
+          </button>
+        </div>
       </div>
 
       {/* Upload & Photo Capture Area */}

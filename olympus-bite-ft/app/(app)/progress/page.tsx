@@ -8,7 +8,6 @@ import {
   Scale,
   Footprints,
   Plus,
-  X,
   Camera,
   Dumbbell,
   Calendar,
@@ -77,10 +76,6 @@ export default function ProgressPage() {
   const [workoutLogs, setWorkoutLogs] = useState<WorkoutLog[]>([]);
   const [freshUserAnamnesis, setFreshUserAnamnesis] = useState<Record<string, unknown> | null>(null);
 
-  // Banner de sincronización
-  const [showSyncBanner, setShowSyncBanner] = useState(true);
-  const [syncing, setSyncing] = useState(false);
-
   // Modales e interacciones
   const [showUpdateModal, setShowUpdateModal] = useState(false);
   const [showGymDetailModal, setShowGymDetailModal] = useState(false);
@@ -91,7 +86,7 @@ export default function ProgressPage() {
   const [targetWeightInput, setTargetWeightInput] = useState<string>('');
   const [waistInput, setWaistInput] = useState<string>('');
   const [bodyFatInput, setBodyFatInput] = useState<string>('');
-  const [weeklyPace, setWeeklyPace] = useState<number>(0.6);
+  const [weeklyPace, setWeeklyPace] = useState<number>(0.25);
   const [progressNotes, setProgressNotes] = useState<string>('');
   const [savingProgress, setSavingProgress] = useState(false);
 
@@ -104,29 +99,87 @@ export default function ProgressPage() {
         routinesService.getByClient(user.id),
       ]);
 
+      const hydrateFromAnam = (
+        anam: Record<string, unknown>,
+        userWeight?: number | null,
+      ) => {
+        setFreshUserAnamnesis(anam);
+        const pactBio = (
+          anam.heroPact as
+            | {
+                objectives?: {
+                  biometric?: {
+                    mode?: string;
+                    currentWeightKg?: number;
+                    targetWeightKg?: number;
+                    weeklyDeltaTargetKg?: number;
+                    currentBodyFatPct?: number;
+                    startBodyFatPct?: number;
+                  };
+                };
+              }
+            | undefined
+        )?.objectives?.biometric;
+
+        const fastedRaw = Array.isArray(anam.fastedWeighIns)
+          ? (anam.fastedWeighIns as Array<{
+              weightKg?: number;
+              waistCm?: number;
+              bodyFatPct?: number;
+            }>)
+          : [];
+        const legacyRaw = Array.isArray(anam.weighInHistory)
+          ? (anam.weighInHistory as WeighInEntry[])
+          : [];
+        const latestFasted =
+          fastedRaw.length > 0 ? fastedRaw[fastedRaw.length - 1] : null;
+        const latestLegacy =
+          legacyRaw.length > 0 ? legacyRaw[legacyRaw.length - 1] : null;
+
+        const resolvedWeight =
+          userWeight ??
+          latestFasted?.weightKg ??
+          pactBio?.currentWeightKg ??
+          latestLegacy?.weight ??
+          75;
+        const resolvedTarget =
+          pactBio?.targetWeightKg ??
+          (anam.targetWeight as number | undefined) ??
+          resolvedWeight;
+        const resolvedWaist =
+          latestFasted?.waistCm ??
+          latestLegacy?.waistCm ??
+          (anam.waistCm as number | undefined) ??
+          84;
+        const resolvedBf =
+          latestFasted?.bodyFatPct ??
+          pactBio?.currentBodyFatPct ??
+          pactBio?.startBodyFatPct ??
+          latestLegacy?.bodyFatPct ??
+          (anam.bodyFatPercentage as number | undefined) ??
+          16;
+
+        setWeightInput(String(resolvedWeight));
+        setTargetWeightInput(String(resolvedTarget));
+        setWaistInput(String(resolvedWaist));
+        setBodyFatInput(String(resolvedBf));
+
+        if (pactBio?.weeklyDeltaTargetKg) {
+          setWeeklyPace(Math.abs(Number(pactBio.weeklyDeltaTargetKg)) || 0.25);
+        } else if (pactBio?.mode === 'deficit') {
+          setWeeklyPace(0.5);
+        } else {
+          setWeeklyPace(0.25);
+        }
+      };
+
       if (userRes.status === 'fulfilled' && userRes.value?.data) {
         const freshUser = userRes.value.data;
         const anam = (freshUser.anamnesisData as Record<string, unknown>) || {};
-        setFreshUserAnamnesis(anam);
-
-        const history = Array.isArray(anam.weighInHistory)
-          ? (anam.weighInHistory as WeighInEntry[])
-          : [];
-        const latestEntry = history.length > 0 ? history[history.length - 1] : null;
-
-        setWeightInput(String(freshUser.weight ?? latestEntry?.weight ?? 85.5));
-        setTargetWeightInput(String(anam.targetWeight ?? 74));
-        setWaistInput(String(latestEntry?.waistCm ?? anam.waistCm ?? 84));
-        setBodyFatInput(
-          String(latestEntry?.bodyFatPct ?? anam.bodyFatPercentage ?? 18.5),
-        );
+        hydrateFromAnam(anam, freshUser.weight);
       } else {
         const anam = (user.anamnesisData as Record<string, unknown>) || {};
-        setFreshUserAnamnesis(anam);
-        setWeightInput(String(user.weight ?? 85.5));
-        setTargetWeightInput(String(anam.targetWeight ?? 74));
-        setWaistInput('84');
-        setBodyFatInput('18.5');
+        hydrateFromAnam(anam, user.weight);
       }
 
       if (mealsRes.status === 'fulfilled' && Array.isArray(mealsRes.value?.data)) {
@@ -159,31 +212,142 @@ export default function ProgressPage() {
     loadRealUserData();
   }, [loadRealUserData]);
 
+  useEffect(() => {
+    const onUpdated = () => loadRealUserData();
+    window.addEventListener('vitalfit:data-updated', onUpdated);
+    return () => window.removeEventListener('vitalfit:data-updated', onUpdated);
+  }, [loadRealUserData]);
+
   // ══════════════════════════════════════════════════════════════════
-  // 1. CÁLCULOS BIOMÉTRICOS DEL USUARIO
+  // 1. CÁLCULOS BIOMÉTRICOS DEL USUARIO (SINCRONIZADO CON PACTO 90D)
   // ══════════════════════════════════════════════════════════════════
   const anamnesis = useMemo(
     () => freshUserAnamnesis || (user?.anamnesisData as Record<string, unknown>) || {},
     [freshUserAnamnesis, user?.anamnesisData],
   );
 
+  const heroPact = useMemo(
+    () =>
+      (anamnesis.heroPact as
+        | {
+            startDate?: string;
+            objectives?: {
+              biometric?: {
+                mode?: 'surplus' | 'deficit' | 'recomp';
+                startWeightKg?: number;
+                currentWeightKg?: number;
+                targetWeightKg?: number;
+                weeklyDeltaTargetKg?: number;
+                currentBodyFatPct?: number;
+                startBodyFatPct?: number;
+              };
+            };
+            pillars?: {
+              nutrition?: {
+                calories?: number;
+                protein?: number;
+                carbs?: number;
+                fats?: number;
+                waterLitersTarget?: number;
+                nutritionWhy?: string;
+              };
+              recovery?: {
+                targetBedtime?: string;
+                targetWakeTime?: string;
+              };
+            };
+          }
+        | undefined) || {},
+    [anamnesis],
+  );
+
+  const pactBio = heroPact.objectives?.biometric;
+  const pactNut = heroPact.pillars?.nutrition;
+  const pactRec = heroPact.pillars?.recovery;
+
   const weighInHistory: WeighInEntry[] = useMemo(() => {
+    const fastedRaw = Array.isArray(anamnesis.fastedWeighIns)
+      ? (anamnesis.fastedWeighIns as Array<{
+          weightKg?: number;
+          weight?: number;
+          date?: string;
+          waistCm?: number;
+          bodyFatPct?: number;
+          notes?: string;
+        }>)
+      : [];
+    if (fastedRaw.length > 0) {
+      return fastedRaw.map((f) => ({
+        weight: Number(f.weightKg ?? f.weight ?? 0),
+        date: f.date || '',
+        waistCm: f.waistCm,
+        bodyFatPct: f.bodyFatPct,
+        notes: f.notes,
+      }));
+    }
     const raw = anamnesis.weighInHistory;
     if (!Array.isArray(raw)) return [];
     return raw as WeighInEntry[];
   }, [anamnesis]);
 
-  const currentWeight = Number(user?.weight || weightInput || 85.5);
-  const targetWeight = Number(anamnesis.targetWeight || targetWeightInput || 74);
+  const latestLoggedWeight =
+    weighInHistory.length > 0
+      ? weighInHistory[weighInHistory.length - 1].weight
+      : undefined;
+
+  const currentWeight = Number(
+    user?.weight ?? latestLoggedWeight ?? pactBio?.currentWeightKg ?? (weightInput || 75),
+  );
+  const targetWeight = Number(
+    pactBio?.targetWeightKg ??
+      (anamnesis.targetWeight as number | undefined) ??
+      (targetWeightInput || currentWeight),
+  );
   const startWeight = useMemo(() => {
+    if (pactBio?.startWeightKg) return Number(pactBio.startWeightKg);
     if (weighInHistory.length > 0 && weighInHistory[0].weight) {
       return Number(weighInHistory[0].weight);
     }
     if (anamnesis.initialWeight) return Number(anamnesis.initialWeight);
     return currentWeight;
-  }, [weighInHistory, anamnesis.initialWeight, currentWeight]);
+  }, [pactBio?.startWeightKg, weighInHistory, anamnesis.initialWeight, currentWeight]);
 
-  const isFatLossGoal = currentWeight >= targetWeight;
+  const goalMode: 'deficit' | 'surplus' | 'recomp' = useMemo(() => {
+    if (
+      pactBio?.mode === 'surplus' ||
+      pactBio?.mode === 'deficit' ||
+      pactBio?.mode === 'recomp'
+    ) {
+      return pactBio.mode;
+    }
+    const dg = (user?.dietaryGoal || '').toLowerCase();
+    if (
+      dg.includes('volum') ||
+      dg.includes('gain') ||
+      dg.includes('surplus') ||
+      dg.includes('aumento') ||
+      dg.includes('muscul')
+    ) {
+      return 'surplus';
+    }
+    if (
+      dg.includes('defin') ||
+      dg.includes('deficit') ||
+      dg.includes('lose') ||
+      dg.includes('fat_loss')
+    ) {
+      return 'deficit';
+    }
+    if (dg.includes('recomp') || dg.includes('manten') || dg.includes('maintain')) {
+      return 'recomp';
+    }
+    if (targetWeight > currentWeight + 0.3) return 'surplus';
+    if (targetWeight < currentWeight - 0.3) return 'deficit';
+    return 'recomp';
+  }, [pactBio?.mode, user?.dietaryGoal, targetWeight, currentWeight]);
+
+  const isFatLossGoal = goalMode === 'deficit';
+  const isSurplusGoal = goalMode === 'surplus';
   const totalWeightToChange = Math.abs(startWeight - targetWeight);
   const remainingKg = Number(Math.abs(currentWeight - targetWeight).toFixed(1));
 
@@ -202,16 +366,49 @@ export default function ProgressPage() {
 
   const estimatedWeeks = useMemo(() => {
     if (remainingKg <= 0) return 0;
-    return Math.max(1, Math.ceil(remainingKg / weeklyPace));
+    return Math.max(1, Math.ceil(remainingKg / Math.max(0.1, weeklyPace)));
   }, [remainingKg, weeklyPace]);
 
-  const targetCalories = user?.targetCalories || Math.round(currentWeight * 26);
-  const targetProtein = user?.targetProtein || Math.round(currentWeight * 2.1);
-  const targetCarbs = user?.targetCarbs || Math.round((targetCalories * 0.4) / 4);
-  const targetFat = user?.targetFats || Math.round((targetCalories * 0.25) / 9);
-  const estimatedTdee = Math.round(targetCalories + (isFatLossGoal ? 500 : -300));
-  const dailyDeficitKcal = Math.max(300, estimatedTdee - targetCalories);
-  const waterLitersTarget = Number((currentWeight * 0.04).toFixed(1));
+  const targetCalories =
+    user?.targetCalories || pactNut?.calories || Math.round(currentWeight * 28);
+  const targetProtein =
+    user?.targetProtein || pactNut?.protein || Math.round(currentWeight * 2.1);
+  const targetCarbs =
+    user?.targetCarbs || pactNut?.carbs || Math.round((targetCalories * 0.4) / 4);
+  const targetFat =
+    user?.targetFats || pactNut?.fats || Math.round((targetCalories * 0.25) / 9);
+
+  // Real Mifflin-St Jeor TDEE + Clinical Why delta extraction
+  const { estimatedTdee, dailyDeltaKcal } = useMemo(() => {
+    const h = user?.height && user.height > 100 ? user.height : 175;
+    const a = user?.age && user.age > 12 ? user.age : 27;
+    const isFemale = (user?.gender || '').toLowerCase().startsWith('f');
+    const bmr = 10 * currentWeight + 6.25 * h - 5 * a + (isFemale ? -161 : 5);
+    const tdee = Math.round(bmr * 1.58);
+
+    const whyMatch = pactNut?.nutritionWhy?.match(/(\d{2,4})\s*kcal/i);
+    if (whyMatch && Number(whyMatch[1]) >= 100 && Number(whyMatch[1]) <= 1200) {
+      return { estimatedTdee: tdee, dailyDeltaKcal: Number(whyMatch[1]) };
+    }
+
+    const rawDiff = Math.abs(targetCalories - tdee);
+    return {
+      estimatedTdee: tdee,
+      dailyDeltaKcal: rawDiff >= 100 ? rawDiff : isSurplusGoal ? 300 : 400,
+    };
+  }, [
+    user?.height,
+    user?.age,
+    user?.gender,
+    currentWeight,
+    pactNut?.nutritionWhy,
+    targetCalories,
+    isSurplusGoal,
+  ]);
+
+  const waterLitersTarget =
+    Number(pactNut?.waterLitersTarget) ||
+    Number((((currentWeight * 35 + 500) / 1000)).toFixed(1));
 
   const latestBodyFat = useMemo(() => {
     const lastWithBf = [...weighInHistory].reverse().find((w) => w.bodyFatPct);
@@ -452,27 +649,47 @@ export default function ProgressPage() {
   }, [activeRoutine, workoutLogs]);
 
   // ══════════════════════════════════════════════════════════════════
-  // 4. MÉTODOS INTELIGENTES INTERACTIVOS (EN UN SOLO WIDGET GUSTOSO)
+  // 4. MÉTODOS INTELIGENTES ADAPTADOS A TU FASE REAL DE 90 DÍAS
   // ══════════════════════════════════════════════════════════════════
-  const fatLossMethods = useMemo(
+  const goalMethods = useMemo(
     () => ({
       deficit: {
         id: 'deficit' as const,
-        pillLabel: '🔥 Déficit',
+        pillLabel: isSurplusGoal
+          ? '🔥 Superávit'
+          : isFatLossGoal
+            ? '🔥 Déficit'
+            : '⚡ Balance',
         icon: Flame,
         accent: 'text-amber-400',
         border: 'border-amber-400/30',
         bgBadge: 'bg-amber-400/15 text-amber-300',
         kpi: `${targetCalories.toLocaleString('es')} kcal/día`,
-        subKpi: `Déficit limpio de -${dailyDeficitKcal} kcal`,
-        title: 'Termodinámica de Precisión',
-        description: `Para bajar de ${currentWeight} kg a ${targetWeight} kg sin rebote, tu techo calórico diario es ${targetCalories.toLocaleString('es')} kcal (tu cuerpo gasta ~${estimatedTdee.toLocaleString('es')} kcal).`,
+        subKpi: isSurplusGoal
+          ? `Superávit limpio de +${dailyDeltaKcal} kcal`
+          : isFatLossGoal
+            ? `Déficit limpio de -${dailyDeltaKcal} kcal`
+            : 'Balance isocalórico de precisión',
+        title: isSurplusGoal
+          ? 'Superávit Limpio para Masa Muscular'
+          : isFatLossGoal
+            ? 'Termodinámica de Precisión'
+            : 'Recomposición Corporal',
+        description:
+          pactNut?.nutritionWhy ||
+          (isSurplusGoal
+            ? `Para subir de ${currentWeight} kg a ${targetWeight} kg construyendo tejido magro sin acumular grasa innecesaria, tu objetivo diario es ${targetCalories.toLocaleString('es')} kcal.`
+            : isFatLossGoal
+              ? `Para bajar de ${currentWeight} kg a ${targetWeight} kg sin rebote, tu techo calórico diario es ${targetCalories.toLocaleString('es')} kcal (tu gasto estimado es ~${estimatedTdee.toLocaleString('es')} kcal).`
+              : `Con ${targetCalories.toLocaleString('es')} kcal diarias y proteína alta mejoras tu composición corporal mientras subes tus cargas en el gimnasio.`),
         macros: [
           { label: 'Proteína', value: `${targetProtein}g`, color: 'text-cyan-300' },
           { label: 'Carbs', value: `${targetCarbs}g`, color: 'text-amber-300' },
           { label: 'Grasas', value: `${targetFat}g`, color: 'text-rose-300' },
         ],
-        tip: 'Prioriza tus carbohidratos antes y después de tu rutina en Vital Fit Labs.',
+        tip: isSurplusGoal
+          ? 'Concéntrate en completar tus calorías y carbohidratos alrededor del entrenamiento.'
+          : 'Prioriza tus carbohidratos antes y después de tu rutina en Vital Fit Labs.',
       },
       hypertrophy: {
         id: 'hypertrophy' as const,
@@ -482,34 +699,51 @@ export default function ProgressPage() {
         border: 'border-cyan-400/30',
         bgBadge: 'bg-cyan-400/15 text-cyan-300',
         kpi: `${targetProtein}g Proteína`,
-        subKpi: `${(targetProtein / currentWeight).toFixed(1)}g por kg de peso`,
-        title: 'Blindaje Muscular + Sobrecarga',
-        description: `Al combinar ${targetProtein}g de proteína diarios con tensión mecánica en "${gymProgress.routineName}", obligas a tu cuerpo a quemar 100% grasa visceral y subcutánea sin tocar tu masa muscular.`,
+        subKpi: `${(targetProtein / Math.max(1, currentWeight)).toFixed(1)}g por kg de peso`,
+        title: isSurplusGoal
+          ? 'Síntesis Proteica + Sobrecarga'
+          : 'Blindaje Muscular + Sobrecarga',
+        description: isSurplusGoal
+          ? `Al combinar ${targetProtein}g de proteína diarios con tensión mecánica progresiva en "${gymProgress.routineName}", maximizas la hipertrofia en tus 90 días.`
+          : `Al combinar ${targetProtein}g de proteína diarios con tensión mecánica en "${gymProgress.routineName}", proteges tu masa muscular mientras reduces grasa.`,
         macros: [
-          { label: 'Por comida', value: '~42g P', color: 'text-cyan-300' },
+          { label: 'Por comida', value: `~${Math.round(targetProtein / 4)}g P`, color: 'text-cyan-300' },
           { label: 'Frecuencia', value: `${gymProgress.trainingDaysCount || 4} días/sem`, color: 'text-emerald-300' },
           { label: 'Intensidad', value: 'RIR 0-2', color: 'text-amber-300' },
         ],
-        tip: `Sostener o superar tus marcas en ${gymProgress.topExercises[0]?.name || 'tus básicos'} mantiene tu metabolismo acelerado.`,
+        tip: `Superar tus marcas en ${gymProgress.topExercises[0]?.name || 'tus básicos'} es la señal directa de crecimiento.`,
       },
       neat: {
         id: 'neat' as const,
-        pillLabel: '👟 Cardio Z2',
+        pillLabel: isSurplusGoal ? '⚡ Energía' : '👟 Cardio Z2',
         icon: Footprints,
         accent: 'text-emerald-400',
         border: 'border-emerald-400/30',
         bgBadge: 'bg-emerald-400/15 text-emerald-300',
-        kpi: '20 min Post-Pesas',
-        subKpi: '+ 8,500 pasos diarios',
-        title: 'Oxidación Mitocondrial (Zona 2)',
-        description:
-          'Justo al terminar las pesas tus reservas de glucógeno están vacías y los ácidos grasos libres están listos para oxidarse como energía.',
-        macros: [
-          { label: 'Inclinación', value: '10% - 12%', color: 'text-emerald-300' },
-          { label: 'Velocidad', value: '4.5 km/h', color: 'text-cyan-300' },
-          { label: 'Quema extra', value: '+220 kcal', color: 'text-amber-300' },
-        ],
-        tip: 'Camina en la banda sin colgarte de los brazos para activar el core y glúteos.',
+        kpi: isSurplusGoal ? 'Capacidad Base' : '20 min Post-Pesas',
+        subKpi: isSurplusGoal
+          ? 'Recuperación entre series pesadas'
+          : '+ 8,500 pasos diarios',
+        title: isSurplusGoal
+          ? 'Motor Aeróbico de Recuperación'
+          : 'Oxidación Mitocondrial (Zona 2)',
+        description: isSurplusGoal
+          ? 'Mantener una base aeróbica controlada mejora la sensibilidad a la insulina y acelera tu recuperación entre series intensas sin interferir con la ganancia muscular.'
+          : 'Justo al terminar las pesas tus reservas de glucógeno están más bajas y los ácidos grasos libres están listos para oxidarse como energía.',
+        macros: isSurplusGoal
+          ? [
+              { label: 'Post-entreno', value: '10-15 min', color: 'text-emerald-300' },
+              { label: 'Frecuencia', value: '2-3x/sem', color: 'text-cyan-300' },
+              { label: 'Zona FC', value: 'Zona 2', color: 'text-amber-300' },
+            ]
+          : [
+              { label: 'Inclinación', value: '10% - 12%', color: 'text-emerald-300' },
+              { label: 'Velocidad', value: '4.5 km/h', color: 'text-cyan-300' },
+              { label: 'Quema extra', value: '+220 kcal', color: 'text-amber-300' },
+            ],
+        tip: isSurplusGoal
+          ? 'Evita cardio agotador antes de pesas para llegar fresco a tus series principales.'
+          : 'Camina en la banda sin colgarte de los brazos para activar el core y glúteos.',
       },
       hormonal: {
         id: 'hormonal' as const,
@@ -519,20 +753,25 @@ export default function ProgressPage() {
         border: 'border-violet-400/30',
         bgBadge: 'bg-violet-400/15 text-violet-300',
         kpi: `${waterLitersTarget} L Agua/día`,
-        subKpi: '+ 7.5h sueño profundo',
-        title: 'Control de Cortisol y Retención',
-        description: `La oxidación de grasa requiere agua celular (hidrólisis). Para tus ${currentWeight} kg necesitas ${waterLitersTarget} litros diarios y dormir 7.5h para bajar el cortisol abdominal.`,
+        subKpi: `Sueño pactado: ${pactRec?.targetBedtime || '22:30'} - ${pactRec?.targetWakeTime || '06:00'}`,
+        title: 'Hidratación & Ritmo Circadiano (±1h)',
+        description: `Para tus ${currentWeight} kg necesitas ${waterLitersTarget} litros de agua al día y mantener tu ventana de sueño regular (±1h) para maximizar recuperación hormonal y fuerza.`,
         macros: [
           { label: 'En ayunas', value: '500 ml', color: 'text-cyan-300' },
           { label: 'Entrenando', value: '1.0 L', color: 'text-violet-300' },
           { label: 'Cintura actual', value: `${latestWaist} cm`, color: 'text-emerald-300' },
         ],
-        tip: 'Dormir bien reduce la hormona grelina (antojos nocturnos) en un 40%.',
+        tip: 'Acostarte y levantarte a la misma hora (±1h) potencia la recuperación muscular nocturna.',
       },
     }),
     [
+      isSurplusGoal,
+      isFatLossGoal,
       targetCalories,
-      dailyDeficitKcal,
+      dailyDeltaKcal,
+      pactNut?.nutritionWhy,
+      pactRec?.targetBedtime,
+      pactRec?.targetWakeTime,
       currentWeight,
       targetWeight,
       estimatedTdee,
@@ -547,17 +786,7 @@ export default function ProgressPage() {
     ],
   );
 
-  const selectedMethod = fatLossMethods[activeMethodId];
-
-  const handleSyncHealth = () => {
-    setSyncing(true);
-    setTimeout(() => {
-      setSyncing(false);
-      toast.success(
-        `Sincronizado con el perfil de ${user?.name?.split(' ')[0] || 'Atleta'} (${currentWeight} kg)`,
-      );
-    }, 700);
-  };
+  const selectedMethod = goalMethods[activeMethodId];
 
   const handleSaveProgress = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -570,7 +799,7 @@ export default function ProgressPage() {
       const numWaist = waistInput ? parseFloat(waistInput) : undefined;
       const numBodyFat = bodyFatInput ? parseFloat(bodyFatInput) : undefined;
 
-      await clientsService.logWeeklyWeighIn(user.id, {
+      const weighRes = await clientsService.logWeeklyWeighIn(user.id, {
         weight: numWeight,
         unit: 'kg',
         waistCm: numWaist,
@@ -579,20 +808,52 @@ export default function ProgressPage() {
         date: getLocalDateString(),
       });
 
+      const latestAnam =
+        (weighRes?.data?.user?.anamnesisData as Record<string, unknown>) ||
+        anamnesis;
+
       if (numTargetWeight !== targetWeight) {
+        const currentPact =
+          (latestAnam.heroPact as Record<string, unknown> | undefined) || {};
+        const currentObjectives =
+          (currentPact.objectives as Record<string, unknown> | undefined) || {};
+        const currentBio =
+          (currentObjectives.biometric as Record<string, unknown> | undefined) ||
+          {};
         const updatedAnamnesis = {
-          ...anamnesis,
+          ...latestAnam,
           targetWeight: numTargetWeight,
-          bodyFatPercentage: numBodyFat ?? anamnesis.bodyFatPercentage,
+          bodyFatPercentage: numBodyFat ?? latestAnam.bodyFatPercentage,
+          heroPact: {
+            ...currentPact,
+            objectives: {
+              ...currentObjectives,
+              biometric: {
+                ...currentBio,
+                currentWeightKg: numWeight,
+                targetWeightKg: numTargetWeight,
+                ...(numBodyFat !== undefined
+                  ? { currentBodyFatPct: numBodyFat }
+                  : {}),
+              },
+            },
+          },
         };
-        await clientsService.updateProfile(user.id, {
+        const profRes = await clientsService.updateProfile(user.id, {
           weight: numWeight,
           anamnesisData: updatedAnamnesis,
         });
         setFreshUserAnamnesis(updatedAnamnesis);
+        if (profRes?.data) {
+          updateUser(profRes.data);
+        }
+      } else if (weighRes?.data?.user) {
+        updateUser(weighRes.data.user);
+      } else {
+        updateUser({ weight: numWeight });
       }
 
-      updateUser({ weight: numWeight });
+      window.dispatchEvent(new CustomEvent('vitalfit:data-updated'));
       await loadRealUserData();
       setShowUpdateModal(false);
       toast.success('¡Progreso y métricas actualizadas! 🎯');
@@ -651,12 +912,14 @@ export default function ProgressPage() {
                   </div>
                   <div>
                     <span className="text-[10px] font-mono uppercase tracking-widest text-cyan-400 font-bold block">
-                      Meta Activa · Vital Fit Labs
+                      Pacto Activo · 90 Días
                     </span>
                     <h3 className="font-display font-black text-base sm:text-lg text-white leading-tight">
-                      {isFatLossGoal
-                        ? 'Pérdida de Grasa & Músculo'
-                        : 'Hipertrofia Limpia'}
+                      {isSurplusGoal
+                        ? 'Hipertrofia Limpia'
+                        : isFatLossGoal
+                          ? 'Definición & Músculo'
+                          : 'Recomposición Corporal'}
                     </h3>
                   </div>
                 </div>
@@ -683,10 +946,11 @@ export default function ProgressPage() {
 
                 <div className="flex flex-col items-center justify-center">
                   <span className="px-2.5 py-0.5 rounded-full bg-cyan-400/15 border border-cyan-400/30 text-[11px] font-mono font-black text-cyan-300">
-                    -{remainingKg} kg
+                    {isSurplusGoal ? '+' : isFatLossGoal ? '-' : '±'}
+                    {remainingKg} kg
                   </span>
                   <span className="text-[9px] text-neutral-500 mt-1 font-mono">
-                    Restantes
+                    {isSurplusGoal ? 'Por ganar' : 'Por ajustar'}
                   </span>
                 </div>
 
@@ -729,16 +993,24 @@ export default function ProgressPage() {
                     </strong>
                   </span>
                   <span className="text-[11px] font-mono text-amber-300 font-bold">
-                    -{weeklyPace} kg / semana
+                    {isSurplusGoal ? '+' : isFatLossGoal ? '-' : '±'}
+                    {weeklyPace} kg / semana
                   </span>
                 </div>
 
                 <div className="grid grid-cols-3 gap-1.5 bg-[#0b0d12] p-1 rounded-2xl border border-white/[0.06]">
-                  {[
-                    { pace: 0.4, label: 'Suave', sub: '0.4 kg/s' },
-                    { pace: 0.6, label: 'Óptimo', sub: '0.6 kg/s' },
-                    { pace: 0.8, label: 'Intenso', sub: '0.8 kg/s' },
-                  ].map((opt) => {
+                  {(isSurplusGoal
+                    ? [
+                        { pace: 0.2, label: 'Limpio', sub: '+0.20 kg/s' },
+                        { pace: 0.25, label: 'Óptimo', sub: '+0.25 kg/s' },
+                        { pace: 0.4, label: 'Agresivo', sub: '+0.40 kg/s' },
+                      ]
+                    : [
+                        { pace: 0.35, label: 'Suave', sub: '-0.35 kg/s' },
+                        { pace: 0.5, label: 'Óptimo', sub: '-0.50 kg/s' },
+                        { pace: 0.75, label: 'Intenso', sub: '-0.75 kg/s' },
+                      ]
+                  ).map((opt) => {
                     const active = weeklyPace === opt.pace;
                     return (
                       <button
@@ -877,65 +1149,27 @@ export default function ProgressPage() {
                 </div>
               </div>
             </div>
-
-            {/* 3. BANNER SINCRONIZACIÓN APPLE SALUD / BALANZA */}
-            {showSyncBanner && (
-              <div className="relative rounded-[26px] bg-gradient-to-r from-[#2c2207] via-[#201905] to-[#121008] border border-amber-500/30 p-5 shadow-xl overflow-hidden">
-                <button
-                  onClick={() => setShowSyncBanner(false)}
-                  className="absolute top-3.5 right-3.5 p-1.5 rounded-full bg-white/10 hover:bg-white/20 text-neutral-300 hover:text-white transition cursor-pointer"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-
-                <div className="flex items-start justify-between gap-3">
-                  <div className="max-w-[220px]">
-                    <h3 className="font-display font-black text-base text-white leading-tight">
-                      Sincroniza con Apple Salud
-                    </h3>
-                    <p className="text-xs text-neutral-300 mt-1 leading-snug">
-                      Conecta tu balanza inteligente y pasos diarios ({currentWeight} kg).
-                    </p>
-
-                    <button
-                      type="button"
-                      onClick={handleSyncHealth}
-                      disabled={syncing}
-                      className="mt-3 px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-black font-display font-black text-xs uppercase tracking-wider transition active:scale-95 shadow-[0_0_16px_rgba(251,191,36,0.4)] cursor-pointer"
-                    >
-                      {syncing ? 'Sincronizando...' : 'Sincronizar'}
-                    </button>
-                  </div>
-
-                  <div className="relative w-24 h-24 shrink-0 flex items-center justify-center">
-                    <div className="w-16 h-16 rounded-2xl bg-white/10 border border-white/20 flex flex-col items-center justify-center shadow-lg transform -rotate-6">
-                      <Scale className="w-6 h-6 text-amber-300" />
-                      <span className="text-[10px] font-mono font-black text-white mt-1">
-                        {currentWeight} kg
-                      </span>
-                    </div>
-                    <div className="absolute -bottom-1 -right-1 w-10 h-10 rounded-xl bg-orange-500/30 border border-orange-400/40 flex items-center justify-center shadow-md">
-                      <Footprints className="w-5 h-5 text-orange-300" />
-                    </div>
-                  </div>
-                </div>
-              </div>
-            )}
           </div>
 
           {/* ═════════════════════════════════════════════════════════════
               COLUMNA DERECHA (7 cols en PC):
-              4. Métodos Inteligentes Quema Grasa (Interactive Pill Card)
+              4. Fórmula Real de 90 Días (Superávit / Déficit / Recomposición)
               5. Avance con tu Rutina en el Gym
               6. Estadísticas Biométricas (2x2)
              ═════════════════════════════════════════════════════════════ */}
           <div className="space-y-5 lg:col-span-7">
-            {/* 4. MÉTODOS INTELIGENTES PARA PERDER GRASA (WIDGET INTERACTIVO SUPER GUSTOSO) */}
+            {/* 4. FÓRMULA ADAPTADA A LA FASE REAL DEL ATLETA */}
             <div>
               <div className="flex items-center justify-between mb-2 px-1">
                 <h3 className="font-display font-bold text-lg text-white flex items-center gap-2">
                   <Sparkles className="w-4 h-4 text-amber-400" />
-                  <span>Tu Fórmula para Bajar a {targetWeight} kg</span>
+                  <span>
+                    {isSurplusGoal
+                      ? `Tu Fórmula para Subir a ${targetWeight} kg`
+                      : isFatLossGoal
+                        ? `Tu Fórmula para Bajar a ${targetWeight} kg`
+                        : 'Tu Fórmula de Recomposición · 90 Días'}
+                  </span>
                 </h3>
                 <span className="text-[11px] font-mono text-cyan-400 font-bold">
                   4 Pilares Clínicos
@@ -948,7 +1182,7 @@ export default function ProgressPage() {
                   {(
                     ['deficit', 'hypertrophy', 'neat', 'hormonal'] as const
                   ).map((id) => {
-                    const m = fatLossMethods[id];
+                    const m = goalMethods[id];
                     const isSelected = activeMethodId === id;
                     return (
                       <button
@@ -1038,7 +1272,7 @@ export default function ProgressPage() {
                 </h3>
                 <button
                   type="button"
-                  onClick={() => router.push('/routines')}
+                  onClick={() => router.push('/routines?reels=1')}
                   className="text-xs font-bold text-cyan-400 hover:text-cyan-300 flex items-center gap-1 cursor-pointer"
                 >
                   <span>Entrenar</span>
@@ -1233,7 +1467,11 @@ export default function ProgressPage() {
                   <p className="text-[11px] text-neutral-300 text-center leading-tight">
                     {weeklyNutritionStats.avgCalories > 0
                       ? `Promedio: ${weeklyNutritionStats.avgCalories} kcal`
-                      : `Déficit: -${dailyDeficitKcal} kcal/día`}
+                      : isSurplusGoal
+                        ? `Superávit: +${dailyDeltaKcal} kcal/día`
+                        : isFatLossGoal
+                          ? `Déficit: -${dailyDeltaKcal} kcal/día`
+                          : `Meta: ${targetCalories} kcal/día`}
                   </p>
                 </div>
 

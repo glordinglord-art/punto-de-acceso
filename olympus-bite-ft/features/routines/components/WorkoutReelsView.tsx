@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
+import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   ArrowLeft,
@@ -779,9 +780,17 @@ export function WorkoutReelsView({
     }
   };
 
+  useEffect(() => {
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, []);
+
   if (trainingDays.length === 0 || exercises.length === 0) {
-    return (
-      <div className="fixed inset-0 z-[65] bg-[#06080d] text-white flex flex-col items-center justify-center p-6 text-center space-y-4">
+    const emptyNode = (
+      <div className="fixed inset-0 z-[120] bg-[#06080d] text-white flex flex-col items-center justify-center p-6 text-center space-y-4">
         <Dumbbell className="w-12 h-12 text-cyan-400" />
         <h2 className="font-display font-black text-2xl uppercase">
           Aún no tienes ejercicios en este día
@@ -795,10 +804,13 @@ export function WorkoutReelsView({
         </button>
       </div>
     );
+    return typeof document !== "undefined"
+      ? createPortal(emptyNode, document.body)
+      : emptyNode;
   }
 
-  return (
-    <div className="fixed inset-0 z-[65] bg-[#06080d] text-white overflow-hidden select-none">
+  const reelsNode = (
+    <div className="fixed inset-0 z-[120] bg-[#06080d] text-white overflow-hidden select-none">
       {/* ── FLOATING TOP TIKTOK GLASS HEADER ── */}
       <header className="fixed top-0 inset-x-0 z-40 px-3.5 pt-[max(0.75rem,env(safe-area-inset-top))] pb-2 bg-gradient-to-b from-black/85 via-black/45 to-transparent">
         <div className="max-w-lg mx-auto space-y-2">
@@ -1104,4 +1116,8 @@ export function WorkoutReelsView({
       />
     </div>
   );
+
+  return typeof document !== "undefined"
+    ? createPortal(reelsNode, document.body)
+    : reelsNode;
 }
