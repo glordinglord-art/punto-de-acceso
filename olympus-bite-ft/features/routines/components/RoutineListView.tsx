@@ -940,8 +940,20 @@ export function RoutineListView({
             </div>
           </div>
 
-          {/* Right Quick Actions: Co-Piloto IA, Evolución, KG/LBS */}
+          {/* Right Quick Actions: Reels, Co-Piloto IA, Evolución, KG/LBS */}
           <div className="flex items-center gap-1.5 shrink-0">
+            {activeDay && !activeDay.isRestDay && (
+              <button
+                type="button"
+                onClick={() => onStartSession(activeDay)}
+                className="flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-cyan-400 hover:bg-cyan-300 text-slate-950 text-[11px] font-black uppercase tracking-wider shadow-[0_0_14px_rgba(0,240,255,0.35)] transition cursor-pointer active:scale-95"
+                title="Iniciar sesión interactiva a pantalla completa"
+              >
+                <Zap className="w-3.5 h-3.5 fill-slate-950" />
+                <span>En Vivo</span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={() =>

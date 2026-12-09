@@ -342,7 +342,7 @@ export function ClientAiChat({ client, onAthleteUpdated }: ClientAiChatProps) {
       </div>
 
       {/* Historial de Discusión Clínica + Tarjetas de Autorización */}
-      <div className="h-[460px] overflow-y-auto p-4 space-y-4 custom-scrollbar scroll-smooth">
+      <div className="h-[50dvh] sm:h-[460px] overflow-y-auto p-3.5 sm:p-4 space-y-4 custom-scrollbar scroll-smooth">
         {isFetchingHistory ? (
           <div className="flex flex-col justify-center items-center h-full text-neutral-400 space-y-3">
             <Sparkles className="w-7 h-7 animate-pulse text-cyan-400" />
@@ -463,8 +463,8 @@ export function ClientAiChat({ client, onAthleteUpdated }: ClientAiChatProps) {
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => e.key === "Enter" && handleSend()}
-            placeholder={`Debate el caso de ${client.name} o pídele modificar rutina, calorías, agua, sueño, lesiones o metas de 90 días...`}
-            className="w-full bg-white/5 text-white border border-white/10 focus:border-cyan-500/50 rounded-xl pl-4 pr-12 py-3 text-xs focus:outline-none transition-all placeholder-neutral-500"
+            placeholder={`Debate el caso de ${client.name} o pídele modificar rutina, calorías, agua, sueño, lesiones o metas...`}
+            className="w-full bg-white/5 text-white border border-white/10 focus:border-cyan-500/50 rounded-xl pl-3.5 pr-12 py-3 text-base sm:text-xs focus:outline-none transition-all placeholder-neutral-500"
             disabled={isLoading}
           />
           <button

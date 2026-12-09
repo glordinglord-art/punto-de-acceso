@@ -16,11 +16,12 @@ import { UserCircle, KeyRound, LogOut, ArrowLeft, Save, Scale, Ruler, Dumbbell, 
 import { notificationsService } from "@/features/notifications/services/notifications.service";
 import { isPushSupported, registerPushSubscription } from "@/features/notifications/lib/push";
 import type { NotificationConfig, NotificationPreferences } from "@/features/notifications/types/notifications.types";
+import { AthleteInstagramProfile } from "@/features/profile/components/AthleteInstagramProfile";
 
 type ViewMode = "view" | "edit" | "password";
 
 export default function ProfilePage() {
-  const { user: authUser, logout } = useAuth();
+  const { user: authUser, logout, activeMode } = useAuth();
   const [profile, setProfile] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
   const [view, setView] = useState<ViewMode>("view");
@@ -630,6 +631,25 @@ export default function ProfilePage() {
   }
 
   /* ─── Main View ─────────────────────────── */
+  if (activeMode === "client") {
+    return (
+      <AthleteInstagramProfile
+        profile={displayUser}
+        onOpenEdit={openEdit}
+        onOpenPassword={openPasswordChange}
+        onLogout={logout}
+        isPushSupported={isSupported}
+        pushPermission={pushPermission}
+        notifPrefs={notifPrefs}
+        notifLoading={notifLoading}
+        notifMessage={notifMessage}
+        onEnableNotifications={enableNotifications}
+        onToggleNotifications={handleToggleNotifications}
+        onSendTestNotification={sendTestNotification}
+      />
+    );
+  }
+
   return (
     <>
       <Header title="Mi Perfil" />

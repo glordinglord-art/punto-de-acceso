@@ -6,6 +6,7 @@ import { useAuth } from "@/features/auth/hooks/useAuth";
 import { useSettings } from "@/shared/contexts/SettingsContext";
 import { Sidebar } from "@/shared/components/layout/Sidebar";
 import { MobileNav } from "@/shared/components/layout/MobileNav";
+import { SocialQuickCreateSheet } from "@/shared/components/layout/SocialQuickCreateSheet";
 import { SettingsTrigger } from "@/shared/components/ui/SettingsTrigger";
 import { GlobalAiAssistant } from "@/shared/components/ui/GlobalAiAssistant";
 import { NotificationPrompt } from "@/features/notifications/components/NotificationPrompt";
@@ -18,6 +19,12 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
   const { layout } = useSettings();
   const router = useRouter();
   const pathname = usePathname();
+  const isEdgeToEdgeMobile =
+    activeMode === "client" &&
+    (pathname === "/dashboard" ||
+      pathname === "/routines" ||
+      pathname === "/progress" ||
+      pathname === "/profile");
 
   // Solo los atletas necesitan completar onboarding; entrenadores y administradores nunca se bloquean
   const isAthlete = user?.role === "client";
@@ -81,7 +88,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
   return (
     <ConfirmProvider>
       <BackgroundAnalysisProvider>
-        <div className="min-h-screen overflow-x-hidden bg-slate-50/60 text-slate-950 dark:bg-[#090b0e] dark:text-white">
+        <div className="min-h-[100dvh] overflow-x-hidden bg-slate-50/60 text-slate-950 dark:bg-[#07080b] dark:text-white">
           <Sidebar />
           <main
             className={cn(
@@ -89,11 +96,19 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
               layout === "mini" ? "lg:pt-20 lg:pl-0" : "lg:pl-72",
             )}
           >
-            <div className="mx-auto max-w-7xl px-3 py-5 sm:px-6 sm:py-8 lg:px-8 pb-28 lg:pb-12 min-w-0 w-full flex-1">
+            <div
+              className={cn(
+                "mx-auto max-w-7xl min-w-0 w-full flex-1",
+                isEdgeToEdgeMobile
+                  ? "px-0 pt-[env(safe-area-inset-top)] pb-24 sm:px-6 sm:py-8 lg:px-8 lg:pb-12"
+                  : "px-3.5 pt-[max(0.75rem,env(safe-area-inset-top))] pb-28 sm:px-6 sm:py-8 lg:px-8 lg:pb-12",
+              )}
+            >
               {children}
             </div>
           </main>
           <MobileNav />
+          <SocialQuickCreateSheet />
           <SettingsTrigger />
           <GlobalAiAssistant />
           <NotificationPrompt />

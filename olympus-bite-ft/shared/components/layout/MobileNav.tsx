@@ -20,6 +20,9 @@ import {
   Sparkles,
   MoreHorizontal,
   Shield,
+  Home,
+  Flame,
+  Plus,
 } from "lucide-react";
 import { cn } from "../../lib/utils";
 
@@ -77,16 +80,16 @@ function getNavConfig(activeMode: string) {
     const bar: NavItem[] = [
       { href: "/dashboard", label: "Inicio", icon: Icons.home },
       { href: "/clients", label: "Atletas", icon: Icons.clients },
+      { href: "/clinical-agent", label: "IA", icon: Icons.clinicalAgent },
       { href: "/routines", label: "Rutinas", icon: Icons.routines },
-      { href: "/exercises", label: "Ejercicios", icon: Icons.exercises },
     ];
 
     const moreModules: NavItem[] = [
       {
-        href: "/clinical-agent",
-        label: "Co-Piloto IA",
-        icon: Icons.clinicalAgent,
-        description: "Gestión de volumen MEV-MAV-MRV y cambios en vivo",
+        href: "/exercises",
+        label: "Ejercicios",
+        icon: Icons.exercises,
+        description: "Biblioteca biomecánica y diccionario muscular",
       },
       {
         href: "/meals",
@@ -380,7 +383,181 @@ function MoreMenu({
 
 export function MobileNav() {
   const pathname = usePathname();
-  const { activeMode, availableModes } = useAuth();
+  const { user, activeMode, availableModes } = useAuth();
+
+  // ── SOCIAL 5-SLOT THUMB BAR FOR ATHLETE MODE (IG / TIKTOK ARCHITECTURE) ──
+  if (activeMode === "client") {
+    const canSwitchRole = availableModes.length > 1;
+    const initials = user?.name
+      ? user.name
+          .split(" ")
+          .map((n) => n[0])
+          .slice(0, 2)
+          .join("")
+          .toUpperCase()
+      : "VF";
+
+    const leftItems = [
+      {
+        href: "/dashboard",
+        matchPath: "/dashboard",
+        label: "Inicio",
+        icon: <Home className="h-[22px] w-[22px]" />,
+      },
+      {
+        href: "/routines?reels=1",
+        matchPath: "/routines",
+        label: "Entreno",
+        icon: <Dumbbell className="h-[22px] w-[22px]" />,
+      },
+    ];
+
+    const rightItems = [
+      {
+        href: "/progress",
+        matchPath: "/progress",
+        label: "Evolución",
+        icon: <Flame className="h-[22px] w-[22px]" />,
+      },
+    ];
+
+    const isProfileActive = pathname === "/profile";
+
+    return (
+      <nav className="fixed bottom-[max(0.6rem,calc(env(safe-area-inset-bottom)+0.2rem))] left-1/2 -translate-x-1/2 w-[calc(100%-1.1rem)] max-w-md z-50 rounded-[30px] border border-white/[0.14] bg-[#090b10]/96 shadow-[0_20px_50px_rgba(0,0,0,0.92),inset_0_1px_1px_rgba(255,255,255,0.14)] backdrop-blur-2xl lg:hidden">
+        <div className="grid grid-cols-5 items-center px-1.5 py-1.5 relative z-10 w-full">
+          {leftItems.map((item) => {
+            const isActive = pathname === item.matchPath;
+            return (
+              <Link
+                key={item.matchPath}
+                href={item.href}
+                onClick={() => {
+                  if (item.matchPath === "/routines") {
+                    window.dispatchEvent(new CustomEvent("open-workout-reels"));
+                  }
+                }}
+                className={cn(
+                  "flex flex-col items-center justify-center gap-1 rounded-2xl py-2 px-1 min-h-[54px] transition-all duration-150 relative active:scale-95 select-none",
+                  isActive ? "text-white" : "text-neutral-400 hover:text-neutral-200",
+                )}
+              >
+                <div
+                  className={cn(
+                    "relative z-10 transition-transform duration-150",
+                    isActive ? "text-cyan-400 scale-110" : "text-neutral-400",
+                  )}
+                >
+                  {item.icon}
+                </div>
+                <span
+                  className={cn(
+                    "text-[10px] font-black uppercase tracking-tight leading-none",
+                    isActive ? "text-white" : "text-neutral-400",
+                  )}
+                >
+                  {item.label}
+                </span>
+                {isActive && (
+                  <div className="absolute bottom-0.5 h-1 w-3.5 rounded-full bg-cyan-400 shadow-[0_0_10px_rgba(0,240,255,0.9)]" />
+                )}
+              </Link>
+            );
+          })}
+
+          {/* CENTER UNIVERSAL [ + ] CREATE BUTTON (TIKTOK / INSTAGRAM STYLE) */}
+          <div className="flex items-center justify-center">
+            <button
+              type="button"
+              onClick={() =>
+                window.dispatchEvent(new CustomEvent("open-social-create"))
+              }
+              aria-label="Registrar comida, agua, entreno o sueño"
+              className="group relative flex h-12 w-14 items-center justify-center rounded-2xl bg-gradient-to-tr from-cyan-400 via-cyan-300 to-white text-slate-950 shadow-[0_0_22px_rgba(0,240,255,0.45)] transition-all duration-150 hover:scale-105 active:scale-90 cursor-pointer"
+            >
+              <Plus className="h-6 w-6 stroke-[3]" />
+            </button>
+          </div>
+
+          {rightItems.map((item) => {
+            const isActive = pathname === item.matchPath;
+            return (
+              <Link
+                key={item.matchPath}
+                href={item.href}
+                onClick={() => {
+                  if (item.matchPath === "/routines") {
+                    window.dispatchEvent(new CustomEvent("open-workout-reels"));
+                  }
+                }}
+                className={cn(
+                  "flex flex-col items-center justify-center gap-1 rounded-2xl py-2 px-1 min-h-[54px] transition-all duration-150 relative active:scale-95 select-none",
+                  isActive ? "text-white" : "text-neutral-400 hover:text-neutral-200",
+                )}
+              >
+                <div
+                  className={cn(
+                    "relative z-10 transition-transform duration-150",
+                    isActive ? "text-cyan-400 scale-110" : "text-neutral-400",
+                  )}
+                >
+                  {item.icon}
+                </div>
+                <span
+                  className={cn(
+                    "text-[10px] font-black uppercase tracking-tight leading-none",
+                    isActive ? "text-white" : "text-neutral-400",
+                  )}
+                >
+                  {item.label}
+                </span>
+                {isActive && (
+                  <div className="absolute bottom-0.5 h-1 w-3.5 rounded-full bg-cyan-400 shadow-[0_0_10px_rgba(0,240,255,0.9)]" />
+                )}
+              </Link>
+            );
+          })}
+
+          {/* 5TH SLOT: INSTAGRAM-STYLE AVATAR PROFILE RING */}
+          <Link
+            href="/profile"
+            className={cn(
+              "flex flex-col items-center justify-center gap-1 rounded-2xl py-2 px-1 min-h-[54px] transition-all duration-150 relative active:scale-95 select-none",
+              isProfileActive ? "text-white" : "text-neutral-400 hover:text-neutral-200",
+            )}
+          >
+            <div className="relative">
+              <div
+                className={cn(
+                  "w-6 h-6 rounded-full flex items-center justify-center text-[9px] font-display font-black transition-all",
+                  isProfileActive
+                    ? "bg-cyan-400 text-slate-950 ring-2 ring-white shadow-[0_0_12px_rgba(0,240,255,0.6)] scale-110"
+                    : "bg-[#161a26] text-neutral-200 border border-white/25",
+                )}
+              >
+                {initials}
+              </div>
+              {canSwitchRole && (
+                <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-amber-400 ring-2 ring-[#090b10]" />
+              )}
+            </div>
+            <span
+              className={cn(
+                "text-[10px] font-black uppercase tracking-tight leading-none",
+                isProfileActive ? "text-white" : "text-neutral-400",
+              )}
+            >
+              Perfil
+            </span>
+            {isProfileActive && (
+              <div className="absolute bottom-0.5 h-1 w-3.5 rounded-full bg-cyan-400 shadow-[0_0_10px_rgba(0,240,255,0.9)]" />
+            )}
+          </Link>
+        </div>
+      </nav>
+    );
+  }
+
   const config = getNavConfig(activeMode);
   const showMoreMenu =
     config.moreModules.length > 0 || availableModes.length > 1;

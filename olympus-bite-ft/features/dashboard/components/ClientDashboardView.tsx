@@ -28,6 +28,7 @@ import { ExercisePreviewModal } from './ExercisePreviewModal';
 import { FitiaCalorieArcCard } from './FitiaCalorieArcCard';
 import { FitiaMealCard } from './FitiaMealCard';
 import { FitiaHabitCards } from './FitiaHabitCards';
+import { AthleteStoriesBar } from './AthleteStoriesBar';
 
 import type { Routine, WorkoutLog } from '@/features/routines/types/routines.types';
 import type { Meal } from '@/features/meals/types/meals.types';
@@ -58,6 +59,7 @@ export function ClientDashboardView() {
   const [showRoleMenu, setShowRoleMenu] = useState(false);
 
   const [isScrolled, setIsScrolled] = useState(false);
+  const [nowMs] = useState<number>(() => Date.now());
 
   useEffect(() => {
     const handleScroll = () => {
@@ -114,6 +116,15 @@ export function ClientDashboardView() {
   useEffect(() => {
     loadMeals();
   }, [loadMeals]);
+
+  useEffect(() => {
+    const handleSync = () => {
+      loadDashboard();
+      loadMeals();
+    };
+    window.addEventListener('vitalfit:data-updated', handleSync);
+    return () => window.removeEventListener('vitalfit:data-updated', handleSync);
+  }, [loadDashboard, loadMeals]);
 
   const handleDeleteMeal = async (mealId: string) => {
     try {
@@ -406,11 +417,41 @@ export function ClientDashboardView() {
               </div>
             )}
 
-            {/* Streak Pill */}
-            <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#12141a] border border-white/[0.08] text-xs font-bold text-neutral-200">
-              <span className="text-base leading-none">🔥</span>
-              <span className="font-mono text-sm">4</span>
-            </div>
+            {/* Real 90-Day Cycle Pill */}
+            <button
+              type="button"
+              onClick={() => router.push('/progress')}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#12141a] border border-cyan-400/25 text-xs font-bold text-cyan-300 active:scale-95 transition cursor-pointer"
+            >
+              <span className="text-sm leading-none">⚡</span>
+              <span className="font-mono text-xs font-black tabular-nums">
+                Día{' '}
+                {(() => {
+                  const anam =
+                    user?.anamnesisData && typeof user.anamnesisData === 'object'
+                      ? (user.anamnesisData as {
+                          discoveryCompletedAt?: string;
+                          heroPact?: { startDate?: string };
+                        })
+                      : {};
+                  const startStr =
+                    anam.heroPact?.startDate ||
+                    anam.discoveryCompletedAt?.slice(0, 10);
+                  if (!startStr) return '1/90';
+                  const d = Math.min(
+                    90,
+                    Math.max(
+                      1,
+                      Math.floor(
+                        (nowMs - new Date(startStr).getTime()) /
+                          (1000 * 60 * 60 * 24),
+                      ) + 1,
+                    ),
+                  );
+                  return `${d}/90`;
+                })()}
+              </span>
+            </button>
 
             {/* Avatar Circle */}
             <div
@@ -431,6 +472,28 @@ export function ClientDashboardView() {
             </div>
           </div>
         </header>
+
+        {/* ═════════════════════════════════════════════════════════
+            1.5 INSTAGRAM-STYLE PERSONAL STORIES BAR (COACH + 3 PILARES + 90D)
+           ═════════════════════════════════════════════════════════ */}
+        <AthleteStoriesBar
+          user={user}
+          activeRoutine={activeRoutine}
+          completedSetsToday={realGymSummary.completedSets}
+          plannedSetsWeek={realGymSummary.plannedSets}
+          consumedCalories={consumedNutrition.calories}
+          targetCalories={targets.calories}
+          consumedProtein={consumedNutrition.protein}
+          targetProtein={targets.protein}
+          waterGlasses={waterGlasses}
+          targetWaterLiters={targetWaterLiters}
+          onAddWaterGlass={() => handleWaterDelta(1)}
+          onOpenScanner={() =>
+            window.dispatchEvent(
+              new CustomEvent('open-social-create', { detail: { view: 'meal' } }),
+            )
+          }
+        />
 
         {/* ═════════════════════════════════════════════════════════
             2. HORIZONTAL 7-DAY STRIP (FITIA STYLE)
@@ -561,7 +624,7 @@ export function ClientDashboardView() {
 
                 <button
                   type="button"
-                  onClick={() => router.push('/routines')}
+                  onClick={() => router.push('/routines?reels=1')}
                   className="py-3 rounded-2xl bg-cyan-400 hover:bg-cyan-300 text-black font-display font-black text-xs uppercase tracking-wider transition active:scale-95 shadow-[0_0_20px_rgba(0,240,255,0.35)] flex items-center justify-center gap-1.5 cursor-pointer"
                 >
                   <Play className="w-4 h-4 fill-black" />
@@ -667,12 +730,13 @@ export function ClientDashboardView() {
               />
             </div>
 
-            {/* Habit Cards (Actividad, Agua, Pasos) */}
+            {/* Habit Cards (Agua 1-Toque + Sueño ±1h & Peso en Ayunas) */}
             <FitiaHabitCards
               waterGlasses={waterGlasses}
               targetWaterLiters={targetWaterLiters}
               onWaterDelta={handleWaterDelta}
               updatingWater={updatingWater}
+              user={user}
             />
           </div>
         </div>
@@ -683,7 +747,7 @@ export function ClientDashboardView() {
              Responsive for both Mobile & PC (lg:left-72)
          ═════════════════════════════════════════════════════════ */}
       {isScrolled && (
-        <div className="fixed top-0 left-0 lg:left-72 right-0 z-40 bg-[#090b10]/95 backdrop-blur-2xl border-b border-white/10 shadow-[0_12px_32px_rgba(0,0,0,0.85)] pt-2 pb-2.5 transition-all duration-300">
+        <div className="fixed top-0 left-0 lg:left-72 right-0 z-40 bg-[#090b10]/96 backdrop-blur-2xl border-b border-white/10 shadow-[0_12px_32px_rgba(0,0,0,0.85)] pt-[max(0.5rem,env(safe-area-inset-top))] pb-2.5 transition-all duration-300">
           <div className="max-w-md lg:max-w-5xl xl:max-w-6xl mx-auto px-4 lg:px-8">
             <div className="grid grid-cols-1 lg:grid-cols-12 lg:items-center gap-2 lg:gap-6">
               {/* Row 1 / Left on PC: Week Days Strip */}

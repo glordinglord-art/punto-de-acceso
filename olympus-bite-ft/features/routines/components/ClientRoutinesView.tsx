@@ -1,9 +1,10 @@
 "use client";
 
 import { useState, useEffect, useCallback, useRef, useMemo } from "react";
+import { useRouter } from "next/navigation";
 import { useAuth } from "@/features/auth/hooks/useAuth";
 import { routinesService } from "@/features/routines/services/routines.service";
-import { GuidedSessionView } from "./GuidedSessionView";
+import { WorkoutReelsView } from "./WorkoutReelsView";
 import { RoutineListView } from "./RoutineListView";
 import { EvolutionLayersView } from "./EvolutionLayersView";
 import type { Exercise, Routine, RoutineDay, WorkoutLog } from "../types/routines.types";
@@ -17,6 +18,7 @@ interface ClientRoutinesViewProps {
 
 export function ClientRoutinesView({ initialRoutineId, onBack }: ClientRoutinesViewProps = {}) {
   const { user } = useAuth();
+  const router = useRouter();
   const [routines, setRoutines] = useState<Routine[]>([]);
   const [selectedRoutine, setSelectedRoutine] = useState<Routine | null>(null);
   const [logs, setLogs] = useState<WorkoutLog[]>([]);
@@ -82,6 +84,19 @@ export function ClientRoutinesView({ initialRoutineId, onBack }: ClientRoutinesV
         const boundedWeek = Math.min(active.weekCount || 4, calculatedWeek);
         setCurrentWeek(boundedWeek);
         await refreshLogs(data);
+        if (
+          typeof window !== "undefined" &&
+          window.location.search.includes("reels=1")
+        ) {
+          const firstTrainingDay =
+            active.days.find((d) => !d.isRestDay && d.exercises.length > 0) ||
+            active.days[0] ||
+            null;
+          if (firstTrainingDay) {
+            setSessionDay(firstTrainingDay);
+            setView("session");
+          }
+        }
       }
     } finally {
       setLoading(false);
@@ -97,6 +112,22 @@ export function ClientRoutinesView({ initialRoutineId, onBack }: ClientRoutinesV
     lastRoutineId.current = selectedRoutine.id;
     refreshLogs(routines);
   }, [selectedRoutine, routines, refreshLogs]);
+
+  useEffect(() => {
+    const handleOpenReels = () => {
+      if (!selectedRoutine) return;
+      const firstTrainingDay =
+        selectedRoutine.days.find((d) => !d.isRestDay && d.exercises.length > 0) ||
+        selectedRoutine.days[0] ||
+        null;
+      if (firstTrainingDay) {
+        setSessionDay(firstTrainingDay);
+        setView("session");
+      }
+    };
+    window.addEventListener("open-workout-reels", handleOpenReels);
+    return () => window.removeEventListener("open-workout-reels", handleOpenReels);
+  }, [selectedRoutine]);
 
   const handleSaveSet = useCallback(
     async (
@@ -252,16 +283,27 @@ export function ClientRoutinesView({ initialRoutineId, onBack }: ClientRoutinesV
     );
   }
 
-  if (view === "session" && sessionDay && selectedRoutine) {
+  if (view === "session" && selectedRoutine) {
     return (
-      <GuidedSessionView
+      <WorkoutReelsView
         routine={selectedRoutine}
-        day={sessionDay}
+        initialDay={sessionDay}
         weekNumber={currentWeek}
         logs={logs}
-        isSaving={savingLog !== null}
+        savingKey={savingLog}
         userWeightKg={user?.weight ?? 70}
-        onBack={() => setView("list")}
+        userName={user?.name}
+        weightUnit={weightUnit}
+        onWeightUnitChange={setWeightUnit}
+        onExitToList={() => {
+          setView("list");
+          if (
+            typeof window !== "undefined" &&
+            window.location.search.includes("reels=1")
+          ) {
+            router.replace("/routines", { scroll: false });
+          }
+        }}
         onSaveSet={handleSaveSet}
       />
     );

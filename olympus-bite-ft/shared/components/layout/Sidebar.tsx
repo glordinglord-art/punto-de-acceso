@@ -80,7 +80,7 @@ const navGroups: NavGroup[] = [
     items: [
       {
         href: "/dashboard",
-        label: "Plan de Hoy",
+        label: "Inicio · Hoy",
         icon: (
           <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6" />
@@ -88,17 +88,18 @@ const navGroups: NavGroup[] = [
         ),
       },
       {
-        href: "/routines",
-        label: "Mi Rutina",
+        href: "/routines?reels=1",
+        label: "Mi Entreno",
         icon: (
           <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10" />
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z" />
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
           </svg>
         ),
       },
       {
         href: "/progress",
-        label: "Mi Progreso",
+        label: "Evolución · 90D",
         icon: (
           <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M13 7h8m0 0v8m0-8l-8 8-4-4-6 6" />
@@ -106,17 +107,8 @@ const navGroups: NavGroup[] = [
         ),
       },
       {
-        href: "/meals",
-        label: "Agua y Comidas",
-        icon: (
-          <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M12 6v6m0 0v6m0-6h6m-6 0H6" />
-          </svg>
-        ),
-      },
-      {
         href: "/profile",
-        label: "Mi Perfil & Coach",
+        label: "Mi Muro · Perfil",
         icon: (
           <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
@@ -193,7 +185,7 @@ function SidebarGroup({
     return (
       <div className="flex items-center gap-2">
         {group.items.map((item) => {
-          const isActive = pathname === item.href;
+          const isActive = pathname === item.href.split("?")[0];
           return (
             <Link
               key={item.href}
@@ -246,7 +238,7 @@ function SidebarGroup({
         )}
       >
         {group.items.map((item) => {
-          const isActive = pathname === item.href;
+          const isActive = pathname === item.href.split("?")[0];
           return (
             <Link
               key={item.href}
@@ -361,6 +353,18 @@ export function Sidebar() {
             : "flex-1 px-4 py-5 overflow-y-auto scrollbar-hide",
         )}
       >
+        {activeMode === "client" && layout !== "mini" && (
+          <button
+            type="button"
+            onClick={() =>
+              window.dispatchEvent(new CustomEvent("open-social-create"))
+            }
+            className="mb-5 w-full flex items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-cyan-400 to-cyan-300 hover:from-cyan-300 hover:to-white text-slate-950 py-3 px-4 text-xs font-display font-black uppercase tracking-wider shadow-[0_0_24px_rgba(0,240,255,0.3)] transition active:scale-95 cursor-pointer"
+          >
+            <span className="text-base leading-none">+</span>
+            <span>Registrar Ahora</span>
+          </button>
+        )}
         {filteredGroups.map((group) => (
           <SidebarGroup
             key={group.title}

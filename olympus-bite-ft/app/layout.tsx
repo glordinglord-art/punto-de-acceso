@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Barlow, Barlow_Condensed, Geist_Mono } from "next/font/google";
 import { Providers } from "./providers";
 import { SplashScreen } from "@/shared/components/ui/SplashScreen";
@@ -21,11 +21,28 @@ const geistMono = Geist_Mono({
   subsets: ["latin"],
 });
 
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  maximumScale: 1,
+  userScalable: false,
+  viewportFit: "cover",
+  themeColor: "#07080b",
+};
+
 export const metadata: Metadata = {
   title: "VITALFIT — Nutrición & Entrenamiento",
   description:
     "VITALFIT: Plataforma de alto rendimiento para atletas y entrenadores",
   manifest: "/manifest.json",
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: "black-translucent",
+    title: "VitalFit",
+  },
+  formatDetection: {
+    telephone: false,
+  },
 };
 
 export default function RootLayout({
