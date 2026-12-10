@@ -520,7 +520,8 @@ model PhysicalAssessment {
 
   // Perímetros Corporales (cm)
   neck             Float?   // Cuello
-  back             Float?   // Espalda
+  back             Float?   // Espalda / Escápula
+  chest            Float?   // Pectoral / Pecho / Busto
   rightArm         Float?   @map("right_arm") // Brazo D
   leftArm          Float?   @map("left_arm") // Brazo I
   waist            Float?   // Cintura

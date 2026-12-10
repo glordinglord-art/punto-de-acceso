@@ -189,19 +189,30 @@ export interface GuardarMapaMacrocicloAction extends RoutineActionBase {
 
 export interface RegistrarValoracionFisicaAction extends RoutineActionBase {
   action: 'registrar_valoracion_fisica';
+  assessmentId?: string;
+  date?: string;
+  updateLatest?: boolean;
   weight?: number;
   unit?: string;
   bodyFatPct?: number;
   fatPercentage?: number;
   musclePercentage?: number;
+  waterPercentage?: number;
+  bonePercentage?: number;
   waist?: number;
   neck?: number;
   hip?: number;
   back?: number;
+  chest?: number;
+  pectoral?: number;
+  espalda?: number;
+  escapula?: number;
   rightArm?: number;
   leftArm?: number;
   rightThigh?: number;
   leftThigh?: number;
+  rightKnee?: number;
+  leftKnee?: number;
   rightCalf?: number;
   leftCalf?: number;
   notes?: string;

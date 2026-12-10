@@ -65,6 +65,7 @@ export function ClientProfileModal({
   const [unit, setUnit] = useState<"kg" | "lbs">("kg");
   const [isSaving, setIsSaving] = useState(false);
   const [resettingDiscovery, setResettingDiscovery] = useState(false);
+  const [assessmentsRefreshKey, setAssessmentsRefreshKey] = useState(0);
 
   // Campos del Pacto de 90 Días (4 Objetivos + 3 Pilares)
   const [startDate, setStartDate] = useState<string>("");
@@ -262,6 +263,7 @@ export function ClientProfileModal({
 
   const refreshAthleteAndRoutine = async () => {
     if (!client) return;
+    setAssessmentsRefreshKey((prev) => prev + 1);
     try {
       const [userRes, routinesRes] = await Promise.all([
         clientsService.getById(client.id),
@@ -1545,7 +1547,10 @@ export function ClientProfileModal({
 
           {/* PESTAÑA 3: VALORACIONES Y MEDIDAS */}
           {activeTab === "assessments" && (
-            <ClientAssessmentsTab clientId={client.id} />
+            <ClientAssessmentsTab
+              clientId={client.id}
+              refreshKey={assessmentsRefreshKey}
+            />
           )}
 
           {/* PESTAÑA 4: PROGRESO DE COMIDAS */}

@@ -242,36 +242,70 @@ export class ClinicalActionService {
     },
   ): Promise<Payload> {
     const plan = await this.plan(trainerId, payload);
-    const sourceMessage = await this.loadSourceMessage(
+    const precheckedSource = await this.loadSourceMessage(
       trainerId,
       plan.athlete.id,
       source,
     );
 
-    const result = await this.prisma.$transaction(
+    const { result, sourceRole } = await this.prisma.$transaction(
       async (tx) => {
-        const res = await plan.commit(tx);
-        if (sourceMessage) {
-          await tx.dietChatMessage.update({
-            where: { id: sourceMessage.id },
-            data: {
-              content: setBlockMarker(
-                sourceMessage.content,
-                source!.actionIndex!,
-                APPLIED_MARKER,
-              ),
-            },
-          });
+        // Bloqueo a nivel de fila del atleta: serializa acciones concurrentes
+        // sobre el mismo expediente (ej. "Autorizar todas las propuestas")
+        // evitando pérdida de campos en anamnesisData, sin bloquear otros atletas.
+        await tx.$queryRaw`SELECT id FROM users WHERE id = ${plan.athlete.id} FOR UPDATE`;
+
+        let lockedRole: string | undefined = precheckedSource?.role;
+        if (source?.messageId && source.actionIndex !== undefined) {
+          const lockedMsgs = await tx.$queryRaw<
+            Array<{
+              id: string;
+              user_id: string;
+              role: string;
+              content: string;
+            }>
+          >`SELECT id, user_id, role, content FROM diet_chat_messages WHERE id = ${source.messageId} FOR UPDATE`;
+          const freshMsg = lockedMsgs.find(
+            (m) =>
+              (m.user_id === trainerId && m.role === 'clinical_ai') ||
+              (m.user_id === plan.athlete.id && m.role === 'clinical_case_ai'),
+          );
+          if (freshMsg) {
+            lockedRole = freshMsg.role;
+            const freshBlock = extractActionBlocks(freshMsg.content).find(
+              (b) => b.index === source.actionIndex,
+            );
+            if (freshBlock?.status === 'applied') {
+              throw new ConflictException(
+                'Esta acción ya se aplicó. Si quieres repetirla, pídesela de nuevo al Director Clínico.',
+              );
+            }
+            const res = await plan.commit(tx);
+            if (freshBlock) {
+              await tx.dietChatMessage.update({
+                where: { id: freshMsg.id },
+                data: {
+                  content: setBlockMarker(
+                    freshMsg.content,
+                    source.actionIndex,
+                    APPLIED_MARKER,
+                  ),
+                },
+              });
+            }
+            return { result: res, sourceRole: lockedRole };
+          }
         }
-        return res;
+
+        const res = await plan.commit(tx);
+        return { result: res, sourceRole: lockedRole };
       },
-      { timeout: 20000, maxWait: 10000 },
+      { timeout: 25000, maxWait: 15000 },
     );
 
     const followUpMessage = this.buildFollowUp(result, payload, plan.athlete);
     const isAthleteCase =
-      sourceMessage?.role === 'clinical_case_ai' ||
-      source?.scope === 'athlete_case';
+      sourceRole === 'clinical_case_ai' || source?.scope === 'athlete_case';
     try {
       await this.prisma.dietChatMessage.create({
         data: {
@@ -388,6 +422,15 @@ export class ClinicalActionService {
     const sets = clampInt(toInt(proposed.sets) ?? fromSetsReps.sets, 1, 10);
     const reps = toReps(proposed.reps) ?? fromSetsReps.reps;
     const restSeconds = clampInt(toRestSeconds(proposed.restSeconds), 0, 600);
+    const rawPropWeight = toNumber(proposed.targetWeight ?? proposed.weight);
+    const propUnit =
+      normalizeText(proposed.unit ?? raw.unit) === 'lbs' ? 'lbs' : 'kg';
+    const targetWeight =
+      rawPropWeight !== undefined
+        ? propUnit === 'lbs'
+          ? Math.round((rawPropWeight / 2.20462) * 10) / 10
+          : Math.round(rawPropWeight * 10) / 10
+        : undefined;
     const muscleGroup = proposed.muscleGroup
       ? this.resolveMuscleGroup(proposed.muscleGroup, ref.exercise.muscleGroup)
       : undefined;
@@ -405,6 +448,7 @@ export class ClinicalActionService {
             ...(sets !== undefined && { sets }),
             ...(reps && { reps }),
             ...(restSeconds !== undefined && { restSeconds }),
+            ...(targetWeight !== undefined && { targetWeight }),
             ...(muscleGroup && { muscleGroup }),
             observations: joinNotes(
               asString(proposed.observations),
@@ -694,7 +738,8 @@ export class ClinicalActionService {
   ): ActionPlan {
     const days = this.normalizeDays(raw.days);
     const name =
-      asString(raw.routineName) ?? `Rutina Vital Fit - ${athlete.name}`;
+      asString(raw.routineName ?? raw.name ?? raw.title) ??
+      `Rutina Vital Fit - ${athlete.name}`;
     const description = asString(raw.description) ?? '';
     const weekCount = clampInt(toInt(raw.weekCount), 1, 52) ?? 4;
 
@@ -796,9 +841,13 @@ export class ClinicalActionService {
   ): Promise<ActionPlan> {
     const routine = await this.resolveRoutine(athlete, raw);
     const changes = asObject(raw.changes);
-    const name = asString(changes.name);
-    const description = asString(changes.description);
-    const weekCount = clampInt(toInt(changes.weekCount), 1, 52);
+    const name = asString(changes.name ?? raw.newName);
+    const description = asString(changes.description ?? raw.description);
+    const weekCount = clampInt(
+      toInt(changes.weekCount ?? raw.weekCount),
+      1,
+      52,
+    );
     const rawDays = changes.days ?? raw.days;
     const days = rawDays !== undefined ? this.normalizeDays(rawDays) : null;
 
@@ -1071,12 +1120,17 @@ export class ClinicalActionService {
 
     const rawHeight = toNumber(raw.height ?? raw.heightCm);
     if (rawHeight !== undefined) {
-      if (rawHeight < 100 || rawHeight > 250) {
+      // Si el entrenador o la IA envía metros (ej. 1.56 m), convertir a cm (156 cm)
+      const normalizedHeightCm =
+        rawHeight >= 1.0 && rawHeight <= 2.5
+          ? Math.round(rawHeight * 1000) / 10
+          : Math.round(rawHeight * 10) / 10;
+      if (normalizedHeightCm < 100 || normalizedHeightCm > 250) {
         throw new BadRequestException(
           `Estatura fuera de rango: ${rawHeight} cm.`,
         );
       }
-      userData.height = Math.round(rawHeight * 10) / 10;
+      userData.height = normalizedHeightCm;
     }
 
     const rawAge = clampInt(toInt(raw.age), 10, 100);
@@ -1375,10 +1429,22 @@ export class ClinicalActionService {
         anamnesis.cycleStatus = 'ACTIVE_CYCLE';
         anamnesis.heroPact = heroPact;
 
+        const mappedDietaryGoal =
+          biometricMode === 'deficit'
+            ? 'deficit'
+            : biometricMode === 'surplus'
+              ? 'volumen'
+              : biometricMode === 'recomp'
+                ? 'recomposicion'
+                : undefined;
+
         await tx.user.update({
           where: { id: athlete.id },
           data: {
             ...(currentWeightKg !== undefined && { weight: currentWeightKg }),
+            ...(mappedDietaryGoal !== undefined && {
+              dietaryGoal: mappedDietaryGoal,
+            }),
             anamnesisData: anamnesis as Prisma.InputJsonValue,
           },
         });
@@ -1501,49 +1567,185 @@ export class ClinicalActionService {
     athlete: Athlete,
     raw: Payload,
   ): ActionPlan {
-    const unit = normalizeText(raw.unit) === 'lbs' ? 'lbs' : 'kg';
-    const rawWeight = toNumber(raw.weight ?? raw.weightKg);
+    // Soporta tanto campos planos como objetos anidados (perimeters/measurements/composition)
+    const src: Payload = {
+      ...asObject(raw.perimeters),
+      ...asObject(raw.measurements),
+      ...asObject(raw.composition),
+      ...raw,
+    };
+
+    const unit = normalizeText(src.unit) === 'lbs' ? 'lbs' : 'kg';
+    const rawWeight = toNumber(src.weight ?? src.weightKg ?? src.peso);
     const weightKg =
       rawWeight !== undefined
         ? unit === 'lbs'
           ? Math.round((rawWeight / 2.20462) * 100) / 100
           : Math.round(rawWeight * 100) / 100
         : undefined;
-    const fatPercentage = toNumber(raw.fatPercentage ?? raw.bodyFatPct);
-    const musclePercentage = toNumber(raw.musclePercentage);
-    const waterPercentage = toNumber(raw.waterPercentage);
-    const bonePercentage = toNumber(raw.bonePercentage);
-    const waist = toNumber(raw.waist ?? raw.waistCm);
-    const neck = toNumber(raw.neck ?? raw.neckCm);
-    const hip = toNumber(raw.hip ?? raw.hipCm);
-    const back = toNumber(raw.back ?? raw.backCm);
-    const rightArm = toNumber(raw.rightArm);
-    const leftArm = toNumber(raw.leftArm);
-    const rightThigh = toNumber(raw.rightThigh);
-    const leftThigh = toNumber(raw.leftThigh);
-    const rightCalf = toNumber(raw.rightCalf);
-    const leftCalf = toNumber(raw.leftCalf);
-    const notes = asString(raw.notes ?? raw.rationale);
+
+    const fatPercentage = toNumber(
+      src.fatPercentage ??
+        src.bodyFatPct ??
+        src.fatPct ??
+        src.grasa ??
+        src.porcentajeGrasa,
+    );
+    const musclePercentage = toNumber(
+      src.musclePercentage ??
+        src.musclePct ??
+        src.musculo ??
+        src.porcentajeMusculo,
+    );
+    const waterPercentage = toNumber(
+      src.waterPercentage ??
+        src.waterPct ??
+        src.aguaPct ??
+        src.liquido ??
+        src.porcentajeAgua,
+    );
+    const bonePercentage = toNumber(
+      src.bonePercentage ??
+        src.bonePct ??
+        src.oseoPct ??
+        src.masaOsea ??
+        src.porcentajeOseo,
+    );
+
+    const neck = toNumber(src.neck ?? src.neckCm ?? src.cuello);
+    const back = toNumber(
+      src.back ??
+        src.backCm ??
+        src.espalda ??
+        src.escapula ??
+        src.scapula ??
+        src.shouldersCm,
+    );
+    const chest = toNumber(
+      src.chest ??
+        src.chestCm ??
+        src.pectoral ??
+        src.pecho ??
+        src.busto ??
+        src.bust,
+    );
+
+    const bilateralArm = toNumber(src.arm ?? src.biceps ?? src.brazo);
+    const rightArm =
+      toNumber(
+        src.rightArm ??
+          src.rightArmCm ??
+          src.bicepsRight ??
+          src.rightBicep ??
+          src.brazoDerecho ??
+          src.bicepsDerecho,
+      ) ?? bilateralArm;
+    const leftArm =
+      toNumber(
+        src.leftArm ??
+          src.leftArmCm ??
+          src.bicepsLeft ??
+          src.leftBicep ??
+          src.brazoIzquierdo ??
+          src.bicepsIzquierdo,
+      ) ?? bilateralArm;
+
+    const waist = toNumber(
+      src.waist ?? src.waistCm ?? src.cintura ?? src.abdomen,
+    );
+    const hip = toNumber(src.hip ?? src.hipCm ?? src.cadera ?? src.gluteoCm);
+
+    const bilateralThigh = toNumber(src.thigh ?? src.muslo ?? src.pierna);
+    const rightThigh =
+      toNumber(
+        src.rightThigh ??
+          src.rightThighCm ??
+          src.thighRight ??
+          src.musloDerecho ??
+          src.piernaDerecha,
+      ) ?? bilateralThigh;
+    const leftThigh =
+      toNumber(
+        src.leftThigh ??
+          src.leftThighCm ??
+          src.thighLeft ??
+          src.musloIzquierdo ??
+          src.piernaIzquierda,
+      ) ?? bilateralThigh;
+
+    const bilateralKnee = toNumber(src.knee ?? src.rodilla);
+    const rightKnee =
+      toNumber(
+        src.rightKnee ??
+          src.rightKneeCm ??
+          src.kneeRight ??
+          src.rodillaDerecha,
+      ) ?? bilateralKnee;
+    const leftKnee =
+      toNumber(
+        src.leftKnee ??
+          src.leftKneeCm ??
+          src.kneeLeft ??
+          src.rodillaIzquierda,
+      ) ?? bilateralKnee;
+
+    const bilateralCalf = toNumber(
+      src.calf ?? src.pantorrilla ?? src.gemelo,
+    );
+    const rightCalf =
+      toNumber(
+        src.rightCalf ??
+          src.rightCalfCm ??
+          src.calfRight ??
+          src.pantorrillaDerecha ??
+          src.gemeloDerecho,
+      ) ?? bilateralCalf;
+    const leftCalf =
+      toNumber(
+        src.leftCalf ??
+          src.leftCalfCm ??
+          src.calfLeft ??
+          src.pantorrillaIzquierda ??
+          src.gemeloIzquierdo,
+      ) ?? bilateralCalf;
+
+    const assessmentId = asString(src.assessmentId);
+    const updateLatest = src.updateLatest === true;
+    const createNew = src.createNew === true;
+    const rawDateStr = asString(src.date);
+    const parsedDate = rawDateStr ? new Date(rawDateStr) : undefined;
+    if (parsedDate && Number.isNaN(parsedDate.getTime())) {
+      throw new BadRequestException(
+        `Fecha de valoración inválida: "${rawDateStr}". Usa formato YYYY-MM-DD.`,
+      );
+    }
+
+    const notes = asString(src.notes ?? src.rationale);
 
     if (
       [
         weightKg,
         fatPercentage,
         musclePercentage,
-        waist,
+        waterPercentage,
+        bonePercentage,
         neck,
-        hip,
         back,
+        chest,
         rightArm,
         leftArm,
+        waist,
+        hip,
         rightThigh,
         leftThigh,
+        rightKnee,
+        leftKnee,
         rightCalf,
         leftCalf,
       ].every((v) => v === undefined)
     ) {
       throw new BadRequestException(
-        'La acción registrar_valoracion_fisica necesita al menos un dato antropométrico (weight, bodyFatPct/fatPercentage, waist, neck, hip, etc.).',
+        'La acción registrar_valoracion_fisica necesita al menos un dato antropométrico o de composición corporal (weight, bodyFatPct, musclePercentage, waterPercentage, bonePercentage, neck, back, chest, rightArm, leftArm, waist, hip, rightThigh, leftThigh, rightKnee, leftKnee, rightCalf o leftCalf).',
       );
     }
 
@@ -1558,16 +1760,18 @@ export class ClinicalActionService {
         const heroPact = asObject(anamnesis.heroPact);
         const objectives = asObject(heroPact.objectives);
         const bio = asObject(objectives.biometric);
-        const todayStr = new Date().toISOString().slice(0, 10);
+        const targetDate = parsedDate ?? new Date();
+        const targetDateStr = targetDate.toISOString().slice(0, 10);
 
         if (weightKg !== undefined) {
           const prevWeighIns = Array.isArray(anamnesis.fastedWeighIns)
             ? (anamnesis.fastedWeighIns as Payload[]).filter(
-                (w) => w.date !== todayStr,
+                (w) => w.date !== targetDateStr,
               )
             : [];
           const lastEntry = prevWeighIns[prevWeighIns.length - 1];
-          const prevWeight = toNumber(lastEntry?.weightKg) ?? current?.weight ?? weightKg;
+          const prevWeight =
+            toNumber(lastEntry?.weightKg) ?? current?.weight ?? weightKg;
           const prevTrend =
             toNumber(lastEntry?.trendWeightKg ?? lastEntry?.movingAverageKg) ??
             prevWeight;
@@ -1579,15 +1783,18 @@ export class ClinicalActionService {
             ...prevWeighIns.slice(-52),
             {
               id: `w-${Date.now()}`,
-              date: todayStr,
+              date: targetDateStr,
               weightKg,
               trendWeightKg,
               movingAverageKg: trendWeightKg,
               deltaKg,
               bodyFatPct: fatPercentage,
+              musclePercentage,
               waistCm: waist,
               neckCm: neck,
               hipCm: hip,
+              chestCm: chest,
+              backCm: back,
               notes: notes ?? 'Registrado por Agente Clínico',
               createdAt: new Date().toISOString(),
             },
@@ -1610,39 +1817,113 @@ export class ClinicalActionService {
           },
         });
 
-        await tx.physicalAssessment.create({
-          data: {
-            clientId: athlete.id,
-            trainerId: current?.trainerId || trainerId,
-            weight: weightKg ?? current?.weight ?? null,
-            fatPercentage: fatPercentage ?? null,
-            musclePercentage: musclePercentage ?? null,
-            waterPercentage: waterPercentage ?? null,
-            bonePercentage: bonePercentage ?? null,
-            waist: waist ?? null,
-            neck: neck ?? null,
-            hip: hip ?? null,
-            back: back ?? null,
-            rightArm: rightArm ?? null,
-            leftArm: leftArm ?? null,
-            rightThigh: rightThigh ?? null,
-            leftThigh: leftThigh ?? null,
-            rightCalf: rightCalf ?? null,
-            leftCalf: leftCalf ?? null,
-            notes: notes ?? 'Valoración registrada vía Agente Clínico',
-          },
-        });
+        // Busca si debemos enriquecer/actualizar una valoración existente
+        // (por assessmentId, por updateLatest=true, o por mismo día calendario)
+        let existingTarget: Awaited<
+          ReturnType<typeof tx.physicalAssessment.findFirst>
+        > = null;
+        if (assessmentId) {
+          existingTarget = await tx.physicalAssessment.findFirst({
+            where: { id: assessmentId, clientId: athlete.id },
+          });
+        } else if (updateLatest) {
+          existingTarget = await tx.physicalAssessment.findFirst({
+            where: { clientId: athlete.id },
+            orderBy: [{ date: 'desc' }, { createdAt: 'desc' }],
+          });
+        } else if (!createNew) {
+          const dayStart = new Date(`${targetDateStr}T00:00:00.000Z`);
+          const dayEnd = new Date(`${targetDateStr}T23:59:59.999Z`);
+          existingTarget = await tx.physicalAssessment.findFirst({
+            where: {
+              clientId: athlete.id,
+              date: { gte: dayStart, lte: dayEnd },
+            },
+            orderBy: { createdAt: 'desc' },
+          });
+        }
+
+        const savedRecord = existingTarget
+          ? await tx.physicalAssessment.update({
+              where: { id: existingTarget.id },
+              data: {
+                ...(parsedDate && { date: parsedDate }),
+                weight: weightKg ?? existingTarget.weight ?? current?.weight ?? null,
+                fatPercentage: fatPercentage ?? existingTarget.fatPercentage,
+                musclePercentage:
+                  musclePercentage ?? existingTarget.musclePercentage,
+                waterPercentage:
+                  waterPercentage ?? existingTarget.waterPercentage,
+                bonePercentage: bonePercentage ?? existingTarget.bonePercentage,
+                neck: neck ?? existingTarget.neck,
+                back: back ?? existingTarget.back,
+                chest: chest ?? existingTarget.chest,
+                rightArm: rightArm ?? existingTarget.rightArm,
+                leftArm: leftArm ?? existingTarget.leftArm,
+                waist: waist ?? existingTarget.waist,
+                hip: hip ?? existingTarget.hip,
+                rightThigh: rightThigh ?? existingTarget.rightThigh,
+                leftThigh: leftThigh ?? existingTarget.leftThigh,
+                rightKnee: rightKnee ?? existingTarget.rightKnee,
+                leftKnee: leftKnee ?? existingTarget.leftKnee,
+                rightCalf: rightCalf ?? existingTarget.rightCalf,
+                leftCalf: leftCalf ?? existingTarget.leftCalf,
+                notes: notes ?? existingTarget.notes,
+              },
+            })
+          : await tx.physicalAssessment.create({
+              data: {
+                clientId: athlete.id,
+                trainerId: current?.trainerId || trainerId,
+                date: targetDate,
+                weight: weightKg ?? current?.weight ?? null,
+                fatPercentage: fatPercentage ?? null,
+                musclePercentage: musclePercentage ?? null,
+                waterPercentage: waterPercentage ?? null,
+                bonePercentage: bonePercentage ?? null,
+                neck: neck ?? null,
+                back: back ?? null,
+                chest: chest ?? null,
+                rightArm: rightArm ?? null,
+                leftArm: leftArm ?? null,
+                waist: waist ?? null,
+                hip: hip ?? null,
+                rightThigh: rightThigh ?? null,
+                leftThigh: leftThigh ?? null,
+                rightKnee: rightKnee ?? null,
+                leftKnee: leftKnee ?? null,
+                rightCalf: rightCalf ?? null,
+                leftCalf: leftCalf ?? null,
+                notes: notes ?? 'Valoración registrada vía Agente Clínico',
+              },
+            });
 
         const parts = [
           weightKg !== undefined && `peso ${weightKg} kg`,
           fatPercentage !== undefined && `grasa ${fatPercentage}%`,
           musclePercentage !== undefined && `músculo ${musclePercentage}%`,
+          waterPercentage !== undefined && `líquido ${waterPercentage}%`,
+          bonePercentage !== undefined && `óseo ${bonePercentage}%`,
+          neck !== undefined && `cuello ${neck} cm`,
+          back !== undefined && `espalda ${back} cm`,
+          chest !== undefined && `pectoral ${chest} cm`,
+          rightArm !== undefined && `brazo D ${rightArm} cm`,
+          leftArm !== undefined && `brazo I ${leftArm} cm`,
           waist !== undefined && `cintura ${waist} cm`,
+          hip !== undefined && `cadera ${hip} cm`,
+          rightThigh !== undefined && `muslo D ${rightThigh} cm`,
+          leftThigh !== undefined && `muslo I ${leftThigh} cm`,
+          rightKnee !== undefined && `rodilla D ${rightKnee} cm`,
+          leftKnee !== undefined && `rodilla I ${leftKnee} cm`,
+          rightCalf !== undefined && `pantorrilla D ${rightCalf} cm`,
+          leftCalf !== undefined && `pantorrilla I ${leftCalf} cm`,
         ].filter(Boolean);
 
         return {
           action: 'registrar_valoracion_fisica',
-          message: `Valoración física y pesaje guardados en el expediente de ${athlete.name}: ${parts.join(' · ') || 'medidas actualizadas'}.`,
+          assessmentId: savedRecord.id,
+          updatedExisting: Boolean(existingTarget),
+          message: `Valoración física ${existingTarget ? 'actualizada' : 'guardada'} en el expediente de ${athlete.name}: ${parts.join(' · ') || 'medidas actualizadas'}.`,
           clientName: athlete.name,
         };
       },
@@ -1951,6 +2232,14 @@ export class ClinicalActionService {
     const name = asString(raw.name);
     if (!name) return null;
     const intensity = normalizeText(raw.intensity);
+    const rawWeight = toNumber(raw.targetWeight ?? raw.weight);
+    const unit = normalizeText(raw.unit) === 'lbs' ? 'lbs' : 'kg';
+    const targetWeight =
+      rawWeight !== undefined
+        ? unit === 'lbs'
+          ? Math.round((rawWeight / 2.20462) * 10) / 10
+          : Math.round(rawWeight * 10) / 10
+        : null;
     return {
       name,
       muscleGroup: this.resolveMuscleGroup(raw.muscleGroup, undefined, name),
@@ -1960,8 +2249,10 @@ export class ClinicalActionService {
       observations:
         asString(raw.observations) ??
         (note ? `[Ajuste Equipo Vital Fit: ${note}]` : null),
-      targetWeight: toNumber(raw.targetWeight) ?? null,
-      intensity: ['low', 'medium', 'high'].includes(intensity)
+      targetWeight,
+      intensity: ['low', 'medium', 'high', 'failure', 'relax'].includes(
+        intensity,
+      )
         ? intensity
         : 'medium',
     };

@@ -19,6 +19,7 @@ interface PhysicalAssessmentRecord {
   date: Date;
   neck: number | null;
   back: number | null;
+  chest: number | null;
   rightArm: number | null;
   leftArm: number | null;
   waist: number | null;
@@ -51,6 +52,7 @@ interface RawDbRow {
   date: Date;
   neck: number | null;
   back: number | null;
+  chest?: number | null;
   right_arm: number | null;
   left_arm: number | null;
   waist: number | null;
@@ -85,6 +87,10 @@ export class AssessmentsController {
       date: row.date,
       neck: row.neck !== null ? Number(row.neck) : null,
       back: row.back !== null ? Number(row.back) : null,
+      chest:
+        row.chest !== null && row.chest !== undefined
+          ? Number(row.chest)
+          : null,
       rightArm: row.right_arm !== null ? Number(row.right_arm) : null,
       leftArm: row.left_arm !== null ? Number(row.left_arm) : null,
       waist: row.waist !== null ? Number(row.waist) : null,
@@ -232,6 +238,7 @@ export class AssessmentsController {
       date?: string;
       neck?: number | null;
       back?: number | null;
+      chest?: number | null;
       rightArm?: number | null;
       leftArm?: number | null;
       waist?: number | null;
@@ -278,16 +285,16 @@ export class AssessmentsController {
     await this.prisma.$executeRawUnsafe(
       `INSERT INTO physical_assessments (
         id, client_id, trainer_id, date,
-        neck, back, right_arm, left_arm, waist, hip,
+        neck, back, chest, right_arm, left_arm, waist, hip,
         right_thigh, left_thigh, right_knee, left_knee, right_calf, left_calf,
         weight, fat_percentage, muscle_percentage, water_percentage, bone_percentage,
         notes, created_at, updated_at
       ) VALUES (
         $1, $2, $3, $4,
-        $5, $6, $7, $8, $9, $10,
-        $11, $12, $13, $14, $15, $16,
-        $17, $18, $19, $20, $21,
-        $22, $23, $24
+        $5, $6, $7, $8, $9, $10, $11,
+        $12, $13, $14, $15, $16, $17,
+        $18, $19, $20, $21, $22,
+        $23, $24, $25
       )`,
       id,
       dto.clientId,
@@ -295,6 +302,7 @@ export class AssessmentsController {
       assessmentDate,
       dto.neck !== undefined ? dto.neck : null,
       dto.back !== undefined ? dto.back : null,
+      dto.chest !== undefined ? dto.chest : null,
       dto.rightArm !== undefined ? dto.rightArm : null,
       dto.leftArm !== undefined ? dto.leftArm : null,
       dto.waist !== undefined ? dto.waist : null,
@@ -339,6 +347,7 @@ export class AssessmentsController {
       date?: string;
       neck?: number | null;
       back?: number | null;
+      chest?: number | null;
       rightArm?: number | null;
       leftArm?: number | null;
       waist?: number | null;
@@ -373,28 +382,30 @@ export class AssessmentsController {
         date = $2,
         neck = $3,
         back = $4,
-        right_arm = $5,
-        left_arm = $6,
-        waist = $7,
-        hip = $8,
-        right_thigh = $9,
-        left_thigh = $10,
-        right_knee = $11,
-        left_knee = $12,
-        right_calf = $13,
-        left_calf = $14,
-        weight = $15,
-        fat_percentage = $16,
-        muscle_percentage = $17,
-        water_percentage = $18,
-        bone_percentage = $19,
-        notes = $20,
+        chest = $5,
+        right_arm = $6,
+        left_arm = $7,
+        waist = $8,
+        hip = $9,
+        right_thigh = $10,
+        left_thigh = $11,
+        right_knee = $12,
+        left_knee = $13,
+        right_calf = $14,
+        left_calf = $15,
+        weight = $16,
+        fat_percentage = $17,
+        muscle_percentage = $18,
+        water_percentage = $19,
+        bone_percentage = $20,
+        notes = $21,
         updated_at = NOW()
       WHERE id = $1`,
       id,
       assessmentDate,
       dto.neck !== undefined ? dto.neck : existing[0].neck,
       dto.back !== undefined ? dto.back : existing[0].back,
+      dto.chest !== undefined ? dto.chest : (existing[0].chest ?? null),
       dto.rightArm !== undefined ? dto.rightArm : existing[0].right_arm,
       dto.leftArm !== undefined ? dto.leftArm : existing[0].left_arm,
       dto.waist !== undefined ? dto.waist : existing[0].waist,

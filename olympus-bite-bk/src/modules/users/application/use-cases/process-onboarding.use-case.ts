@@ -227,12 +227,17 @@ export class ProcessOnboardingUseCase {
     justification: string;
     biomechanicAdvice?: string;
   }> {
-    // Intentar modulación con Gemini 2.5 Flash
+    // Intentar modulación con Gemini 3.5 / 3.6 / 2.5 Flash
     if (this.genAI) {
-      try {
-        const model = this.genAI.getGenerativeModel({
-          model: 'gemini-2.5-flash',
-        });
+      for (const modelName of [
+        'gemini-3.5-flash',
+        'gemini-3.6-flash',
+        'gemini-2.5-flash',
+      ]) {
+        try {
+          const model = this.genAI.getGenerativeModel({
+            model: modelName,
+          });
 
         const prompt = `
 Eres el Director Clínico y de Alto Rendimiento de Vital Fit. Tu misión es diseñar la partición calórica y de macronutrientes exacta para un nuevo atleta con base en su anamnesis.
@@ -312,10 +317,11 @@ Responde ÚNICAMENTE un JSON válido (sin formato markdown ni texto adicional) c
             biomechanicAdvice: parsed.biomechanicAdvice,
           };
         }
-      } catch (aiError) {
-        this.logger.warn(
-          `Fallo o demora en Gemini al modular anamnesis, activando motor determinista: ${aiError instanceof Error ? aiError.message : String(aiError)}`,
-        );
+        } catch (aiError) {
+          this.logger.warn(
+            `Fallo o demora en Gemini (${modelName}) al modular anamnesis: ${aiError instanceof Error ? aiError.message : String(aiError)}`,
+          );
+        }
       }
     }
 

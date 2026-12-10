@@ -11,7 +11,6 @@ import {
   RefreshCw,
   Plus,
   Trash2,
-  Calendar,
   Check,
   AlertTriangle,
   Utensils,
@@ -114,7 +113,11 @@ export function ClinicalRoutineProposalCard({
 
   useEffect(() => {
     if (forceApplySignal > 0 && !applied && !applying && !dismissed && !invalid) {
-      void handleApply();
+      const delayMs = Math.max(0, (actionIndex ?? 0) * 180);
+      const timer = setTimeout(() => {
+        void handleApply();
+      }, delayMs);
+      return () => clearTimeout(timer);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [forceApplySignal]);
@@ -851,43 +854,82 @@ export function ClinicalRoutineProposalCard({
 
         {/* 13. VALORACIÓN FÍSICA Y PESAJE */}
         {action.action === 'registrar_valoracion_fisica' && (
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-            {[
-              {
-                label: 'Peso',
-                value: action.weight,
-                unit: action.unit || 'kg',
-              },
-              {
-                label: '% Grasa',
-                value: action.bodyFatPct ?? action.fatPercentage,
-                unit: '%',
-              },
-              {
-                label: '% Músculo',
-                value: action.musclePercentage,
-                unit: '%',
-              },
-              { label: 'Cintura', value: action.waist, unit: 'cm' },
-              { label: 'Cuello', value: action.neck, unit: 'cm' },
-              { label: 'Cadera', value: action.hip, unit: 'cm' },
-              { label: 'Brazo D', value: action.rightArm, unit: 'cm' },
-              { label: 'Muslo D', value: action.rightThigh, unit: 'cm' },
-            ]
-              .filter((x) => x.value !== undefined && x.value !== null)
-              .map((x) => (
-                <div
-                  key={x.label}
-                  className="rounded-xl border border-emerald-500/25 bg-emerald-500/10 px-3 py-2"
-                >
-                  <p className="text-[9px] font-black uppercase tracking-wider text-emerald-400">
-                    {x.label}
-                  </p>
-                  <p className="text-xs font-black text-white">
-                    {x.value} {x.unit}
-                  </p>
-                </div>
-              ))}
+          <div className="space-y-2.5">
+            {action.updateLatest && (
+              <span className="inline-block rounded-lg bg-cyan-500/15 border border-cyan-500/30 px-2.5 py-0.5 text-[10px] font-black uppercase tracking-wider text-cyan-300">
+                Actualiza y completa última valoración
+              </span>
+            )}
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-2">
+              {[
+                {
+                  label: 'Peso',
+                  value: action.weight,
+                  unit: action.unit || 'kg',
+                },
+                {
+                  label: '% Grasa',
+                  value: action.bodyFatPct ?? action.fatPercentage,
+                  unit: '%',
+                },
+                {
+                  label: '% Músculo',
+                  value: action.musclePercentage,
+                  unit: '%',
+                },
+                {
+                  label: '% Líquido',
+                  value: action.waterPercentage,
+                  unit: '%',
+                },
+                {
+                  label: '% Óseo',
+                  value: action.bonePercentage,
+                  unit: '%',
+                },
+                { label: 'Cuello', value: action.neck, unit: 'cm' },
+                {
+                  label: 'Espalda / Escápula',
+                  value: action.back ?? action.espalda ?? action.escapula,
+                  unit: 'cm',
+                },
+                {
+                  label: 'Pectoral / Busto',
+                  value: action.chest ?? action.pectoral,
+                  unit: 'cm',
+                },
+                { label: 'Brazo D', value: action.rightArm, unit: 'cm' },
+                { label: 'Brazo I', value: action.leftArm, unit: 'cm' },
+                { label: 'Cintura', value: action.waist, unit: 'cm' },
+                { label: 'Cadera', value: action.hip, unit: 'cm' },
+                { label: 'Muslo D', value: action.rightThigh, unit: 'cm' },
+                { label: 'Muslo I', value: action.leftThigh, unit: 'cm' },
+                { label: 'Rodilla D', value: action.rightKnee, unit: 'cm' },
+                { label: 'Rodilla I', value: action.leftKnee, unit: 'cm' },
+                { label: 'Pantorrilla D', value: action.rightCalf, unit: 'cm' },
+                { label: 'Pantorrilla I', value: action.leftCalf, unit: 'cm' },
+              ]
+                .filter((x) => x.value !== undefined && x.value !== null)
+                .map((x) => (
+                  <div
+                    key={x.label}
+                    className="rounded-xl border border-emerald-500/25 bg-emerald-500/10 px-3 py-2"
+                  >
+                    <p className="text-[9px] font-black uppercase tracking-wider text-emerald-400">
+                      {x.label}
+                    </p>
+                    <p className="text-xs font-black text-white">
+                      {x.value} {x.unit}
+                    </p>
+                  </div>
+                ))}
+            </div>
+            {action.notes && (
+              <div className="rounded-xl bg-black/40 border border-white/10 px-3 py-2 text-xs text-slate-300">
+                <strong className="text-emerald-300">Notas clínicas:</strong>{' '}
+                {action.notes}
+              </div>
+            )}
           </div>
         )}
 

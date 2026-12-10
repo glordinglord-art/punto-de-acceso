@@ -33,11 +33,13 @@ import {
 interface ClientAssessmentsTabProps {
   clientId: string;
   isTrainer?: boolean;
+  refreshKey?: number;
 }
 
 export function ClientAssessmentsTab({
   clientId,
   isTrainer = true,
+  refreshKey = 0,
 }: ClientAssessmentsTabProps) {
   const { user } = useAuth();
   const { confirm } = useConfirm();
@@ -56,6 +58,7 @@ export function ClientAssessmentsTab({
   const [date, setDate] = useState<string>('');
   const [neck, setNeck] = useState<string>('');
   const [back, setBack] = useState<string>('');
+  const [chest, setChest] = useState<string>('');
   const [rightArm, setRightArm] = useState<string>('');
   const [leftArm, setLeftArm] = useState<string>('');
   const [waist, setWaist] = useState<string>('');
@@ -93,13 +96,14 @@ export function ClientAssessmentsTab({
 
   useEffect(() => {
     loadData();
-  }, [loadData]);
+  }, [loadData, refreshKey]);
 
   const handleOpenCreate = () => {
     setEditingAssessment(null);
     setDate(new Date().toISOString().split('T')[0]);
     setNeck('');
     setBack('');
+    setChest('');
     setRightArm('');
     setLeftArm('');
     setWaist('');
@@ -125,6 +129,7 @@ export function ClientAssessmentsTab({
     setDate(new Date(item.date).toISOString().split('T')[0]);
     setNeck(item.neck?.toString() || '');
     setBack(item.back?.toString() || '');
+    setChest(item.chest?.toString() || '');
     setRightArm(item.rightArm?.toString() || '');
     setLeftArm(item.leftArm?.toString() || '');
     setWaist(item.waist?.toString() || '');
@@ -160,6 +165,7 @@ export function ClientAssessmentsTab({
       date: date || new Date().toISOString(),
       neck: toNumOrNull(neck),
       back: toNumOrNull(back),
+      chest: toNumOrNull(chest),
       rightArm: toNumOrNull(rightArm),
       leftArm: toNumOrNull(leftArm),
       waist: toNumOrNull(waist),
@@ -277,9 +283,9 @@ export function ClientAssessmentsTab({
             {/* Tronco Superior */}
             <div className="p-4 rounded-2xl bg-white dark:bg-neutral-900/60 border border-neutral-200 dark:border-white/10 shadow-sm space-y-3">
               <span className="text-[10px] font-condensed font-bold uppercase tracking-widest text-red-500 block">
-                Tronco Superior & Espalda
+                Tronco Superior, Espalda & Pectoral
               </span>
-              <div className="grid grid-cols-2 gap-3.5">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
                 <div>
                   <label className="text-[11px] font-condensed font-bold uppercase text-neutral-600 dark:text-neutral-300 block mb-1">
                     Cuello
@@ -301,7 +307,7 @@ export function ClientAssessmentsTab({
 
                 <div>
                   <label className="text-[11px] font-condensed font-bold uppercase text-neutral-600 dark:text-neutral-300 block mb-1">
-                    Espalda
+                    Espalda / Escápula
                   </label>
                   <div className="relative">
                     <input
@@ -309,6 +315,25 @@ export function ClientAssessmentsTab({
                       step="0.1"
                       value={back}
                       onChange={(e) => setBack(e.target.value)}
+                      placeholder="0.0"
+                      className="w-full rounded-xl border border-neutral-200 dark:border-white/10 bg-neutral-50 dark:bg-black/30 py-2.5 pl-3 pr-8 text-sm font-bold text-neutral-900 dark:text-white font-mono focus:border-red-500 focus:ring-2 focus:ring-red-500/20 focus:outline-none transition-all"
+                    />
+                    <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[10px] font-bold text-neutral-400 font-mono">
+                      cm
+                    </span>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="text-[11px] font-condensed font-bold uppercase text-neutral-600 dark:text-neutral-300 block mb-1">
+                    Pectoral / Busto
+                  </label>
+                  <div className="relative">
+                    <input
+                      type="number"
+                      step="0.1"
+                      value={chest}
+                      onChange={(e) => setChest(e.target.value)}
                       placeholder="0.0"
                       className="w-full rounded-xl border border-neutral-200 dark:border-white/10 bg-neutral-50 dark:bg-black/30 py-2.5 pl-3 pr-8 text-sm font-bold text-neutral-900 dark:text-white font-mono focus:border-red-500 focus:ring-2 focus:ring-red-500/20 focus:outline-none transition-all"
                     />
@@ -866,6 +891,7 @@ export function ClientAssessmentsTab({
                     <th className="p-3 pl-4">Fecha</th>
                     <th className="p-3">Cuello</th>
                     <th className="p-3">Espalda</th>
+                    <th className="p-3">Pectoral</th>
                     <th className="p-3">Brazo D</th>
                     <th className="p-3">Brazo I</th>
                     <th className="p-3">Cintura</th>
@@ -895,6 +921,7 @@ export function ClientAssessmentsTab({
                       </td>
                       <td className="p-3 text-neutral-400">{item.neck ?? '--'}</td>
                       <td className="p-3 text-neutral-400">{item.back ?? '--'}</td>
+                      <td className="p-3 text-neutral-400">{item.chest ?? '--'}</td>
                       <td className="p-3 text-white font-bold">{item.rightArm ?? '--'}</td>
                       <td className="p-3 text-white">{item.leftArm ?? '--'}</td>
                       <td className="p-3 text-white font-bold">{item.waist ?? '--'}</td>

@@ -47,6 +47,7 @@ export function AssessmentFormModal({
   // Perímetros (cm)
   const [neck, setNeck] = useState<string>('');
   const [back, setBack] = useState<string>('');
+  const [chest, setChest] = useState<string>('');
   const [rightArm, setRightArm] = useState<string>('');
   const [leftArm, setLeftArm] = useState<string>('');
   const [waist, setWaist] = useState<string>('');
@@ -73,6 +74,7 @@ export function AssessmentFormModal({
       setDate(new Date(assessmentToEdit.date).toISOString().split('T')[0]);
       setNeck(assessmentToEdit.neck?.toString() || '');
       setBack(assessmentToEdit.back?.toString() || '');
+      setChest(assessmentToEdit.chest?.toString() || '');
       setRightArm(assessmentToEdit.rightArm?.toString() || '');
       setLeftArm(assessmentToEdit.leftArm?.toString() || '');
       setWaist(assessmentToEdit.waist?.toString() || '');
@@ -94,6 +96,7 @@ export function AssessmentFormModal({
       setDate(new Date().toISOString().split('T')[0]);
       setNeck('');
       setBack('');
+      setChest('');
       setRightArm('');
       setLeftArm('');
       setWaist('');
@@ -130,6 +133,7 @@ export function AssessmentFormModal({
       date: date || new Date().toISOString(),
       neck: toNumOrNull(neck),
       back: toNumOrNull(back),
+      chest: toNumOrNull(chest),
       rightArm: toNumOrNull(rightArm),
       leftArm: toNumOrNull(leftArm),
       waist: toNumOrNull(waist),
@@ -247,9 +251,9 @@ export function AssessmentFormModal({
               {/* Torso & Cuello */}
               <div className="p-4 rounded-2xl bg-white/[0.02] border border-white/5 space-y-3">
                 <span className="text-[10px] font-condensed font-bold uppercase tracking-widest text-red-400 block">
-                  Tronco Superior & Espalda
+                  Tronco Superior, Espalda & Pectoral
                 </span>
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div>
                     <label className="text-[11px] font-condensed font-bold uppercase text-neutral-300 block mb-1">
                       Cuello
@@ -271,7 +275,7 @@ export function AssessmentFormModal({
 
                   <div>
                     <label className="text-[11px] font-condensed font-bold uppercase text-neutral-300 block mb-1">
-                      Espalda
+                      Espalda / Escápula
                     </label>
                     <div className="relative">
                       <input
@@ -279,6 +283,25 @@ export function AssessmentFormModal({
                         step="0.1"
                         value={back}
                         onChange={(e) => setBack(e.target.value)}
+                        placeholder="0.0"
+                        className="w-full rounded-xl border border-white/10 bg-neutral-900/90 py-2.5 pl-3 pr-8 text-sm font-bold text-white font-mono focus:border-red-500 focus:ring-2 focus:ring-red-500/20 focus:outline-none transition-all placeholder:text-neutral-600"
+                      />
+                      <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[10px] font-bold text-neutral-500 font-mono">
+                        cm
+                      </span>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="text-[11px] font-condensed font-bold uppercase text-neutral-300 block mb-1">
+                      Pectoral / Busto
+                    </label>
+                    <div className="relative">
+                      <input
+                        type="number"
+                        step="0.1"
+                        value={chest}
+                        onChange={(e) => setChest(e.target.value)}
                         placeholder="0.0"
                         className="w-full rounded-xl border border-white/10 bg-neutral-900/90 py-2.5 pl-3 pr-8 text-sm font-bold text-white font-mono focus:border-red-500 focus:ring-2 focus:ring-red-500/20 focus:outline-none transition-all placeholder:text-neutral-600"
                       />

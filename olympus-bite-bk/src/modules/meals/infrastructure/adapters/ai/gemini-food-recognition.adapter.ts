@@ -17,36 +17,40 @@ export class GeminiFoodRecognitionAdapter
   implements FoodRecognitionPort, OnModuleInit
 {
   private readonly logger = new Logger(GeminiFoodRecognitionAdapter.name);
-  private genAI: GoogleGenerativeAI | null = null;
-  private model: ReturnType<GoogleGenerativeAI['getGenerativeModel']> | null =
-    null;
+  private geminiClients: GoogleGenerativeAI[] = [];
 
   // Modelos a intentar en orden (por si uno agota cuota)
   private static readonly MODELS = [
+    'gemini-3.5-flash',
+    'gemini-3.6-flash',
+    'gemini-3.5-flash-lite',
     'gemini-2.5-flash',
-    'gemini-3-flash-preview',
     'gemini-2.5-flash-lite',
-    'gemini-2.0-flash',
   ];
 
   onModuleInit() {
-    const apiKey = process.env.GEMINI_API_KEY;
-    if (!apiKey) {
+    const clean = (v?: string) => (v ?? '').trim().replace(/^["']|["']$/g, '');
+    const keys = [
+      clean(process.env.GEMINI_API_KEY),
+      clean(process.env.GEMINI_BACKUP_API_KEY),
+    ].filter((k, idx, arr) => Boolean(k) && arr.indexOf(k) === idx);
+    if (keys.length === 0) {
       this.logger.warn(
         '⚠️  GEMINI_API_KEY no configurada. El análisis de fotos usará datos estimados.',
       );
       return;
     }
-    this.genAI = new GoogleGenerativeAI(apiKey);
-    this.model = this.genAI.getGenerativeModel({ model: 'gemini-2.5-flash' });
-    this.logger.log('✅ Gemini 2.5 Flash conectado para análisis de alimentos');
+    this.geminiClients = keys.map((k) => new GoogleGenerativeAI(k));
+    this.logger.log(
+      `✅ Gemini 3.5/3.6 Flash conectado para análisis de alimentos (${keys.length} clave(s))`,
+    );
   }
 
   async analyzeImages(
     imagesBase64: string[],
     context?: FoodRecognitionContext,
   ): Promise<FoodAnalysisResult> {
-    if (!this.genAI || !imagesBase64.length) {
+    if (!this.geminiClients.length || !imagesBase64.length) {
       return this.getFallbackResult();
     }
 
@@ -127,61 +131,67 @@ INSTRUCCIONES PARA goalRating:
 
 Sé lo más preciso posible con los valores nutricionales. Si no puedes identificar la comida con certeza, estima los valores lo mejor que puedas y pon un confidence bajo. Los nombres de los alimentos deben estar en español.`;
 
-    // Intentar con cada modelo disponible
+    // Intentar con cada modelo y llave disponible
     for (const modelName of GeminiFoodRecognitionAdapter.MODELS) {
-      try {
-        const model = this.genAI.getGenerativeModel({ model: modelName });
-        this.logger.log(`Intentando análisis con ${modelName}...`);
+      for (const client of this.geminiClients) {
+        try {
+          const model = client.getGenerativeModel({ model: modelName });
+          this.logger.log(`Intentando análisis con ${modelName}...`);
 
-        const result = await model.generateContent([prompt, ...imageParts]);
-        const text = result.response.text();
+          const result = await model.generateContent([prompt, ...imageParts]);
+          const text = result.response.text();
 
-        // Extraer JSON de la respuesta
-        const jsonMatch =
-          text.match(/```(?:json)?\s*([\s\S]*?)```/) ||
-          text.match(/(\{[\s\S]*\})/);
+          // Extraer JSON de la respuesta
+          const jsonMatch =
+            text.match(/```(?:json)?\s*([\s\S]*?)```/) ||
+            text.match(/(\{[\s\S]*\})/);
 
-        if (!jsonMatch) {
-          this.logger.warn(
-            `${modelName} no devolvió JSON válido, probando siguiente modelo`,
+          if (!jsonMatch) {
+            this.logger.warn(
+              `${modelName} no devolvió JSON válido, probando siguiente modelo`,
+            );
+            continue;
+          }
+
+          const parsed = JSON.parse(jsonMatch[1].trim());
+
+          this.logger.log(
+            `✅ Análisis exitoso con ${modelName}: ${parsed.description}`,
           );
-          continue;
+
+          const validRatings = [
+            'excelente',
+            'buena',
+            'regular',
+            'mala',
+          ] as const;
+          const parsedRating = validRatings.includes(parsed.goalRating)
+            ? parsed.goalRating
+            : 'buena';
+
+          return {
+            foods: parsed.foods || ['Alimento no identificado'],
+            description:
+              parsed.description ||
+              'Comida analizada por inteligencia artificial',
+            nutritionalInfo: new NutritionalInfo({
+              calories: Math.round(parsed.calories || 0),
+              protein: Math.round(parsed.protein || 0),
+              carbs: Math.round(parsed.carbs || 0),
+              fat: Math.round(parsed.fat || 0),
+              fiber: Math.round(parsed.fiber || 0),
+              sugar: Math.round(parsed.sugar || 0),
+            }),
+            confidence: Math.min(1, Math.max(0, parsed.confidence || 0.7)),
+            recommendation:
+              parsed.recommendation || 'Registra tus comidas regularmente.',
+            goalRating: parsedRating,
+          };
+        } catch (error) {
+          this.logger.warn(
+            `⚠️ ${modelName} falló: ${error instanceof Error ? error.message.slice(0, 120) : error}`,
+          );
         }
-
-        const parsed = JSON.parse(jsonMatch[1].trim());
-
-        this.logger.log(
-          `✅ Análisis exitoso con ${modelName}: ${parsed.description}`,
-        );
-
-        const validRatings = ['excelente', 'buena', 'regular', 'mala'] as const;
-        const parsedRating = validRatings.includes(parsed.goalRating)
-          ? parsed.goalRating
-          : 'buena';
-
-        return {
-          foods: parsed.foods || ['Alimento no identificado'],
-          description:
-            parsed.description ||
-            'Comida analizada por inteligencia artificial',
-          nutritionalInfo: new NutritionalInfo({
-            calories: Math.round(parsed.calories || 0),
-            protein: Math.round(parsed.protein || 0),
-            carbs: Math.round(parsed.carbs || 0),
-            fat: Math.round(parsed.fat || 0),
-            fiber: Math.round(parsed.fiber || 0),
-            sugar: Math.round(parsed.sugar || 0),
-          }),
-          confidence: Math.min(1, Math.max(0, parsed.confidence || 0.7)),
-          recommendation:
-            parsed.recommendation || 'No se pudo generar una recomendación.',
-          goalRating: parsedRating,
-        };
-      } catch (error: any) {
-        const msg = String(error?.message || error || '');
-        this.logger.warn(`${modelName} falló: ${msg.slice(0, 200)}`);
-        // Siempre intentar el siguiente modelo
-        continue;
       }
     }
 

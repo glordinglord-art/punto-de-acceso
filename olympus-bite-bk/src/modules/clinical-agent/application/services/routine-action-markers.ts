@@ -142,19 +142,33 @@ export function setBlockMarker(
 
 /**
  * Los modelos a veces ignoran la instruccion y devuelven la accion dentro de
- * un bloque ```json```. Se convierte al formato con marcador antes de guardar
- * para que el chat, la validacion y el marcado de "aplicada" funcionen igual.
+ * un bloque ```json```, o imitan del historial la etiqueta [ACCION_APLICADA:].
+ * Se convierte SIEMPRE al formato [ACCION_RUTINA: {...}] (pendiente) antes de
+ * validar y guardar: un modelo de IA JAMÁS puede pre-marcar como aplicada su
+ * propia propuesta; solo ClinicalActionService.execute() tras escribir en BD.
  */
 export function normalizeActionFormat(
   content: string,
   defaultAthlete?: { id: string; name: string },
 ): string {
   let text = content
-    .replace(/```(?:json|text)?\s*(\[(?:ACCION_RUTINA|ACCION_CLINICA|COMANDO_RUTINA|PROPUESTA_RUTINA):[\s\S]*?\])\s*```/gi, '$1')
-    .replace(/\[(?:COMANDO_RUTINA|ACCION_CLINICA):\s*/gi, `[${PENDING_MARKER}: `)
+    .replace(
+      /```(?:json|text)?\s*(\[(?:ACCION_RUTINA|ACCION_CLINICA|COMANDO_RUTINA|PROPUESTA_RUTINA|ACCION_APLICADA|ACCION_INVALIDA):[\s\S]*?\])\s*```/gi,
+      '$1',
+    )
+    // Blindaje anti-alucinación: toda respuesta nueva del modelo nace PENDIENTE
+    .replace(
+      /\[(?:COMANDO_RUTINA|ACCION_CLINICA|ACCION_APLICADA|ACCION_INVALIDA):\s*/gi,
+      `[${PENDING_MARKER}: `,
+    )
     .replace(
       /\[PROPUESTA_RUTINA:\s*\{/gi,
       `[${PENDING_MARKER}: {"action": "sustituir_ejercicio", `,
+    )
+    // Elimina banners de confirmación imitados del historial (followUpMessage)
+    .replace(
+      /^\s*(?:🩺|⚡|➕|🗑️|🏋️|✨|✏️|🥗|👤|🎯|🗺️|📐|📝|🔒|✅)\s*\*\*(?:Ajuste aplicado|Día rediseñado|Ejercicios agregados|Ejercicios retirados|Carga y parámetros actualizados|Nueva rutina activada|Rutina eliminada|Rutina actualizada|Nutrición e hidratación sincronizadas|Perfil, salud y sueño actualizados|Pacto de 90 Días calibrado|Mapa del Macrociclo \(90 Días\) guardado|Valoración física registrada|Carta Semanal publicada al atleta|Bitácora clínica privada actualizada|Acción aplicada)\*\*:.*$/gm,
+      '',
     );
 
   // Convierte bloques ```json {...}``` o ```json [{...}]``` con "action" al marcador oficial
@@ -203,7 +217,11 @@ export function normalizeActionFormat(
   if (defaultAthlete) {
     const blocks = extractActionBlocks(text);
     for (const b of [...blocks].sort((a, z) => z.start - a.start)) {
-      if (b.status === 'pending' && b.data && (!b.data.clientId || !b.data.clientName)) {
+      if (
+        b.status === 'pending' &&
+        b.data &&
+        (!b.data.clientId || !b.data.clientName)
+      ) {
         const enriched = {
           clientId: defaultAthlete.id,
           clientName: defaultAthlete.name,
@@ -214,7 +232,31 @@ export function normalizeActionFormat(
     }
   }
 
-  return text.trim();
+  return text.replace(/\n{3,}/g, '\n\n').trim();
+}
+
+/**
+ * Compacta los bloques de accion dentro del historial antes de enviarselos al
+ * LLM: evita que el modelo imite la etiqueta [ACCION_APLICADA:] por few-shot y
+ * ahorra hasta un 80% de tokens en conversaciones largas con rutinas aplicadas.
+ */
+export function sanitizeHistoryForModel(content: string): string {
+  const blocks = extractActionBlocks(content);
+  if (blocks.length === 0) return content;
+
+  let result = content;
+  for (const b of [...blocks].sort((a, z) => z.start - a.start)) {
+    const actionName =
+      typeof b.data?.action === 'string' ? b.data.action : 'accion_clinica';
+    const summary =
+      b.status === 'applied'
+        ? `(Propuesta previa ya autorizada y aplicada en BD por el coach: ${actionName})`
+        : b.status === 'invalid'
+          ? `(Propuesta previa descartada por validación: ${actionName})`
+          : `(Propuesta previa enviada al coach pendiente de clic: ${actionName})`;
+    result = `${result.slice(0, b.start)}${summary}${result.slice(b.end)}`;
+  }
+  return result.replace(/\n{3,}/g, '\n\n').trim();
 }
 
 // ─── Normalizacion de texto y valores numericos ───────────────────────────

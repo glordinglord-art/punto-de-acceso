@@ -7,6 +7,7 @@ export interface PhysicalAssessment {
   // Perímetros (cm)
   neck: number | null;
   back: number | null;
+  chest?: number | null;
   rightArm: number | null;
   leftArm: number | null;
   waist: number | null;

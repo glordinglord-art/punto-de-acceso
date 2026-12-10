@@ -18,6 +18,7 @@ const DEFAULT_PREFS = {
 export class NotificationsService {
   private readonly vapidPublicKey = process.env.VAPID_PUBLIC_KEY ?? '';
   private readonly vapidPrivateKey = process.env.VAPID_PRIVATE_KEY ?? '';
+  private sendingReminders = false;
 
   constructor(private readonly prisma: PrismaService) {
     if (this.isConfigured()) {
@@ -142,76 +143,86 @@ export class NotificationsService {
   }
 
   async sendDueReminders() {
-    const now = new Date();
-    const preferences = await this.prisma.notificationPreference.findMany({
-      where: { enabled: true },
-      include: { user: { select: { id: true, name: true } } },
-    });
+    if (!this.isConfigured() || this.sendingReminders) {
+      return;
+    }
+    this.sendingReminders = true;
+    try {
+      const now = new Date();
+      const preferences = await this.prisma.notificationPreference.findMany({
+        where: { enabled: true },
+        include: { user: { select: { id: true, name: true } } },
+      });
 
-    for (const pref of preferences) {
-      const localNow = new Date(now.getTime() - pref.timezoneOffset * 60_000);
-      const today = localNow.toISOString().split('T')[0];
-      const currentTime = localNow.toISOString().slice(11, 16);
+      for (const pref of preferences) {
+        const localNow = new Date(now.getTime() - pref.timezoneOffset * 60_000);
+        const today = localNow.toISOString().split('T')[0];
+        const currentTime = localNow.toISOString().slice(11, 16);
 
-      await this.maybeSendReminder(
-        pref.userId,
-        pref.breakfastTime,
-        currentTime,
-        pref.lastBreakfastAt,
-        today,
-        {
-          title: 'Hora del desayuno',
-          body: `${pref.user.name}, registra tu desayuno para mantener el plan al dia.`,
-          url: '/meals',
-          tag: `breakfast-${today}`,
-        },
-        'lastBreakfastAt',
-      );
+        await this.maybeSendReminder(
+          pref.userId,
+          pref.breakfastTime,
+          currentTime,
+          pref.lastBreakfastAt,
+          today,
+          {
+            title: 'Hora del desayuno',
+            body: `${pref.user.name}, registra tu desayuno para mantener el plan al dia.`,
+            url: '/meals',
+            tag: `breakfast-${today}`,
+          },
+          'lastBreakfastAt',
+        );
 
-      await this.maybeSendReminder(
-        pref.userId,
-        pref.lunchTime,
-        currentTime,
-        pref.lastLunchAt,
-        today,
-        {
-          title: 'Hora de comer',
-          body: 'Tu almuerzo cuenta. Sube tu comida y revisa los macros.',
-          url: '/meals',
-          tag: `lunch-${today}`,
-        },
-        'lastLunchAt',
-      );
+        await this.maybeSendReminder(
+          pref.userId,
+          pref.lunchTime,
+          currentTime,
+          pref.lastLunchAt,
+          today,
+          {
+            title: 'Hora de comer',
+            body: 'Tu almuerzo cuenta. Sube tu comida y revisa los macros.',
+            url: '/meals',
+            tag: `lunch-${today}`,
+          },
+          'lastLunchAt',
+        );
 
-      await this.maybeSendReminder(
-        pref.userId,
-        pref.dinnerTime,
-        currentTime,
-        pref.lastDinnerAt,
-        today,
-        {
-          title: 'Cena pendiente',
-          body: 'Cierra el dia registrando tu cena.',
-          url: '/meals',
-          tag: `dinner-${today}`,
-        },
-        'lastDinnerAt',
-      );
+        await this.maybeSendReminder(
+          pref.userId,
+          pref.dinnerTime,
+          currentTime,
+          pref.lastDinnerAt,
+          today,
+          {
+            title: 'Cena pendiente',
+            body: 'Cierra el dia registrando tu cena.',
+            url: '/meals',
+            tag: `dinner-${today}`,
+          },
+          'lastDinnerAt',
+        );
 
-      await this.maybeSendReminder(
-        pref.userId,
-        pref.workoutTime,
-        currentTime,
-        pref.lastWorkoutAt,
-        today,
-        {
-          title: 'Rutina del dia',
-          body: 'Abre tu rutina y empieza la sesion guiada.',
-          url: '/routines',
-          tag: `workout-${today}`,
-        },
-        'lastWorkoutAt',
-      );
+        await this.maybeSendReminder(
+          pref.userId,
+          pref.workoutTime,
+          currentTime,
+          pref.lastWorkoutAt,
+          today,
+          {
+            title: 'Rutina del dia',
+            body: 'Abre tu rutina y empieza la sesion guiada.',
+            url: '/routines',
+            tag: `workout-${today}`,
+          },
+          'lastWorkoutAt',
+        );
+      }
+    } catch {
+      // Evita que fallos transitorios de red en cron afecten el proceso principal
+    } finally {
+      this.sendingReminders = false;
     }
   }
 

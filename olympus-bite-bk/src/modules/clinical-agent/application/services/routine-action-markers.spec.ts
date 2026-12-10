@@ -4,6 +4,7 @@ import {
   extractActionBlocks,
   normalizeActionFormat,
   parseSetsReps,
+  sanitizeHistoryForModel,
   setBlockMarker,
   toRestSeconds,
 } from './routine-action-markers';
@@ -71,6 +72,38 @@ describe('routine-action-markers', () => {
     expect(toRestSeconds('90s')).toBe(90);
     expect(toRestSeconds('2 min')).toBe(120);
     expect(toRestSeconds("90''")).toBe(90);
+  });
+
+  it('impide que el LLM pre-marque una propuesta nueva como ACCION_APLICADA o imite banners de confirmacion', () => {
+    const hallucinated = [
+      'Te dejo lista la actualización:',
+      '[ACCION_APLICADA: {"action":"registrar_valoracion_fisica","clientName":"Laura Daniela","weight":60.4,"back":113,"chest":99}]',
+      '📐 **Valoración física registrada**: Valoración física guardada en el expediente.',
+    ].join('\n');
+
+    const normalized = normalizeActionFormat(hallucinated, {
+      id: 'laura-id',
+      name: 'Laura Daniela',
+    });
+    const blocks = extractActionBlocks(normalized);
+
+    expect(blocks).toHaveLength(1);
+    expect(blocks[0].status).toBe('pending');
+    expect(blocks[0].marker).toBe('ACCION_RUTINA');
+    expect(blocks[0].data?.back).toBe(113);
+    expect(blocks[0].data?.chest).toBe(99);
+    expect(normalized).not.toContain('Valoración física registrada');
+  });
+
+  it('compacta bloques aplicados en el historial enviado al LLM para ahorrar tokens y evitar imitacion few-shot', () => {
+    const historyMsg =
+      'Perfecto Coach.\n[ACCION_APLICADA: {"action":"registrar_valoracion_fisica","clientName":"Laura","weight":60.4,"neck":37,"back":113}]';
+    const sanitized = sanitizeHistoryForModel(historyMsg);
+
+    expect(sanitized).not.toContain('[ACCION_APLICADA:');
+    expect(sanitized).toContain(
+      '(Propuesta previa ya autorizada y aplicada en BD por el coach: registrar_valoracion_fisica)',
+    );
   });
 });
 

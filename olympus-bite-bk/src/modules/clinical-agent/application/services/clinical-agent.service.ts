@@ -16,7 +16,10 @@ import {
   INVALID_MARKER,
   extractActionBlocks,
   normalizeActionFormat,
+  normalizeText,
+  sanitizeHistoryForModel,
   setBlockMarker,
+  tokens,
 } from './routine-action-markers';
 
 export interface SendClinicalAgentMessageDto {
@@ -56,10 +59,12 @@ export interface GeneratedReply {
  * errores de formato y de criterio cometian.
  */
 const GEMINI_MODELS = [
+  'gemini-3.6-flash',
+  'gemini-3.5-flash',
+  'gemini-3.5-flash-lite',
+  'gemini-3.1-flash-lite',
   'gemini-2.5-flash',
   'gemini-2.5-flash-lite',
-  'gemini-1.5-flash',
-  'gemini-1.5-pro',
 ];
 
 const MIMO_MODELS = [
@@ -73,6 +78,8 @@ const MAX_ATTEMPT_MS = 45_000;
 const MIN_ATTEMPT_MS = 8_000;
 const HISTORY_MESSAGES = 14;
 const HISTORY_MESSAGE_MAX_CHARS = 8_000;
+const MAX_CONCURRENT_AI_CALLS = 10;
+const MAX_DEEP_ROSTER_ATHLETES = 28;
 
 @Injectable()
 export class ClinicalAgentService implements OnModuleInit {
@@ -82,6 +89,9 @@ export class ClinicalAgentService implements OnModuleInit {
   private mimoBaseUrl = 'https://api.xiaomimimo.com/v1';
   /** Modelo o modelo+clave -> instante hasta el que no se reintenta. */
   private readonly cooldowns = new Map<string, number>();
+  /** Semáforo ligero para amortiguar picos simultáneos de solicitudes a LLM. */
+  private activeAiCalls = 0;
+  private readonly aiWaitQueue: Array<() => void> = [];
 
   constructor(
     private readonly prisma: PrismaService,
@@ -92,15 +102,15 @@ export class ClinicalAgentService implements OnModuleInit {
   onModuleInit() {
     const clean = (v?: string) => (v ?? '').trim().replace(/^["']|["']$/g, '');
     this.geminiKeys = [
-      clean(process.env.GEMINI_BACKUP_API_KEY),
       clean(process.env.GEMINI_API_KEY),
-    ].filter(Boolean);
+      clean(process.env.GEMINI_BACKUP_API_KEY),
+    ].filter((k, idx, arr) => Boolean(k) && arr.indexOf(k) === idx);
     this.mimoApiKey = clean(process.env.MIMO_API_KEY) || null;
     if (process.env.MIMO_BASE_URL) {
       this.mimoBaseUrl = clean(process.env.MIMO_BASE_URL);
     }
     this.logger.log(
-      `🚀 Director Clínico: ${this.mimoApiKey ? 'MiMo como primario (' + MIMO_MODELS.join(', ') + ')' : 'Sin MiMo'} + ${this.geminiKeys.length} clave(s) Gemini de respaldo`,
+      `🚀 Director Clínico: ${this.geminiKeys.length} clave(s) Gemini 3.6/3.5 Flash (Primario) + ${this.mimoApiKey ? 'MiMo de respaldo (' + MIMO_MODELS.join(', ') + ')' : 'Sin MiMo'}`,
     );
   }
 
@@ -156,20 +166,16 @@ export class ClinicalAgentService implements OnModuleInit {
       };
     }
 
-    const { systemInstruction, athleteCount } = await this.buildContext(
-      trainer.id,
-      trainer.name.trim(),
-    );
-    const history = await this.loadHistory(trainerId, [
-      'clinical_user',
-      'clinical_ai',
+    const [context, history] = await Promise.all([
+      this.buildContext(trainer.id, trainer.name.trim(), userMessage),
+      this.loadHistory(trainerId, ['clinical_user', 'clinical_ai']),
     ]);
     return this.runValidatedConversation({
-      systemInstruction,
+      systemInstruction: context.systemInstruction,
       history,
       userMessage,
       validatorTrainerId: trainerId,
-      contextLabel: `${athleteCount} atletas en contexto`,
+      contextLabel: `${context.athleteCount} atletas en contexto`,
     });
   }
 
@@ -209,13 +215,9 @@ export class ClinicalAgentService implements OnModuleInit {
     }
 
     const effectiveTrainerId = trainerId || athlete.trainerId || athlete.id;
-    const systemInstruction = await this.buildAthleteCaseContext(
-      athlete,
-      anamnesis,
-    );
-    const history = await this.loadHistory(athleteId, [
-      'clinical_case_user',
-      'clinical_case_ai',
+    const [systemInstruction, history] = await Promise.all([
+      this.buildAthleteCaseContext(athlete, anamnesis),
+      this.loadHistory(athleteId, ['clinical_case_user', 'clinical_case_ai']),
     ]);
 
     const generated = await this.runValidatedConversation({
@@ -419,7 +421,11 @@ export class ClinicalAgentService implements OnModuleInit {
 
   // ─── Contexto Cartera Global del Entrenador ─────────────────────────────
 
-  private async buildContext(trainerId: string, trainerName: string) {
+  private async buildContext(
+    trainerId: string,
+    trainerName: string,
+    userMessage = '',
+  ) {
     const scopeWhere = await this.trainerScope.buildVisibleUsersWhere(
       trainerId,
       { includeSelf: true },
@@ -435,50 +441,117 @@ export class ClinicalAgentService implements OnModuleInit {
     const endOfToday = new Date(`${todayStr}T23:59:59.999Z`);
     const since = new Date(Date.now() - 14 * 24 * 3600 * 1000);
 
-    const [todayMeals, todayStress, routines, recentLogs, trainers] =
-      await Promise.all([
-        this.prisma.meal.findMany({
-          where: {
-            userId: { in: ids },
-            date: { gte: startOfToday, lte: endOfToday },
+    const [
+      todayMeals,
+      todayStress,
+      activeRoutines,
+      inactiveRoutines,
+      recentLogs,
+      trainers,
+    ] = await Promise.all([
+      this.prisma.meal.findMany({
+        where: {
+          userId: { in: ids },
+          date: { gte: startOfToday, lte: endOfToday },
+        },
+      }),
+      this.prisma.dailyStressLog.findMany({
+        where: { userId: { in: ids }, date: todayStr },
+      }),
+      this.prisma.routine.findMany({
+        where: { clientId: { in: ids }, isActive: true },
+        include: {
+          routineDays: {
+            orderBy: { dayNumber: 'asc' },
+            include: { exercises: { orderBy: { order: 'asc' } } },
           },
-        }),
-        this.prisma.dailyStressLog.findMany({
-          where: { userId: { in: ids }, date: todayStr },
-        }),
-        this.prisma.routine.findMany({
-          where: { clientId: { in: ids } },
-          include: {
-            routineDays: {
-              orderBy: { dayNumber: 'asc' },
-              include: { exercises: { orderBy: { order: 'asc' } } },
-            },
-          },
-          orderBy: [{ isActive: 'desc' }, { createdAt: 'desc' }],
-        }),
-        this.prisma.workoutLog.groupBy({
-          by: ['userId'],
-          where: { userId: { in: ids }, updatedAt: { gte: since } },
-          _count: { _all: true },
-          _max: { updatedAt: true },
-        }),
-        this.prisma.user.findMany({
-          where: { role: { not: 'client' } },
-          select: { id: true, name: true },
-        }),
-      ]);
+        },
+        orderBy: { createdAt: 'desc' },
+      }),
+      this.prisma.routine.findMany({
+        where: { clientId: { in: ids }, isActive: false },
+        select: { id: true, clientId: true, name: true, createdAt: true },
+        orderBy: { createdAt: 'desc' },
+      }),
+      this.prisma.workoutLog.groupBy({
+        by: ['userId'],
+        where: { userId: { in: ids }, updatedAt: { gte: since } },
+        _count: { _all: true },
+        _max: { updatedAt: true },
+      }),
+      this.prisma.user.findMany({
+        where: { role: { not: 'client' } },
+        select: { id: true, name: true },
+      }),
+    ]);
 
-    const trainerNameOf = (id: string) =>
-      trainers.find((t) => t.id === id)?.name.trim() ?? 'otro coach';
+    const trainerMap = new Map(trainers.map((t) => [t.id, t.name.trim()]));
+    const trainerNameOf = (id: string) => trainerMap.get(id) ?? 'otro coach';
+
+    const mealsByUser = new Map<string, typeof todayMeals>();
+    for (const m of todayMeals) {
+      const arr = mealsByUser.get(m.userId) ?? [];
+      arr.push(m);
+      mealsByUser.set(m.userId, arr);
+    }
+    const stressByUser = new Map(todayStress.map((s) => [s.userId, s]));
+    const activeRoutineByUser = new Map<
+      string,
+      (typeof activeRoutines)[number]
+    >();
+    for (const r of activeRoutines) {
+      if (!activeRoutineByUser.has(r.clientId)) {
+        activeRoutineByUser.set(r.clientId, r);
+      }
+    }
+    const inactiveByUser = new Map<string, typeof inactiveRoutines>();
+    for (const r of inactiveRoutines) {
+      const arr = inactiveByUser.get(r.clientId) ?? [];
+      arr.push(r);
+      inactiveByUser.set(r.clientId, arr);
+    }
+    const logsByUser = new Map(recentLogs.map((l) => [l.userId, l]));
+
+    // Escalabilidad: si el centro supera MAX_DEEP_ROSTER_ATHLETES usuarios,
+    // priorizamos detalle completo de ejercicios en los atletas mencionados en
+    // la consulta + el propio coach + los más activos, manteniendo ficha
+    // compacta accionable (con IDs, macros y rutina activa) para el resto.
+    const msgNorm = normalizeText(userMessage);
+    const msgTokens = new Set(tokens(userMessage));
+    const deepIds = new Set<string>();
+    if (people.length <= MAX_DEEP_ROSTER_ATHLETES) {
+      for (const p of people) deepIds.add(p.id);
+    } else {
+      deepIds.add(trainerId);
+      for (const p of people) {
+        const pTokens = tokens(p.name);
+        if (
+          (msgNorm && msgNorm.includes(normalizeText(p.name))) ||
+          pTokens.some((t) => t.length >= 3 && msgTokens.has(t))
+        ) {
+          deepIds.add(p.id);
+        }
+      }
+      const ranked = [...people].sort((a, b) => {
+        const logA = logsByUser.get(a.id)?._max.updatedAt?.getTime() ?? 0;
+        const logB = logsByUser.get(b.id)?._max.updatedAt?.getTime() ?? 0;
+        return logB - logA;
+      });
+      for (const p of ranked) {
+        if (deepIds.size >= MAX_DEEP_ROSTER_ATHLETES) break;
+        deepIds.add(p.id);
+      }
+    }
 
     const summary = people
       .map((c) => {
         const isSelf = c.id === trainerId;
-        const meals = todayMeals.filter((m) => m.userId === c.id);
-        const stress = todayStress.find((s) => s.userId === c.id);
-        const own = routines.filter((r) => r.clientId === c.id);
-        const active = own.find((r) => r.isActive);
-        const logs = recentLogs.find((l) => l.userId === c.id);
+        const isDeep = deepIds.has(c.id);
+        const meals = mealsByUser.get(c.id) ?? [];
+        const stress = stressByUser.get(c.id);
+        const active = activeRoutineByUser.get(c.id);
+        const others = inactiveByUser.get(c.id) ?? [];
+        const logs = logsByUser.get(c.id);
         const kcal = meals.reduce((a, m) => a + (m.calories || 0), 0);
         const prot = meals.reduce((a, m) => a + (m.protein || 0), 0);
         const anamnesis =
@@ -524,6 +597,13 @@ export class ClinicalAgentService implements OnModuleInit {
           .filter(Boolean)
           .join(' · ');
 
+        if (!isDeep) {
+          return [
+            `- ATLETA: ${c.name.trim()} [clientId: ${c.id}] | Peso: ${c.weight ? `${c.weight} kg` : '?'} | Fase: ${c.dietaryGoal || 'sin definir'} | Metas: ${targets || 'sin definir'} | Lesiones: ${c.medicalConditions || 'ninguna'}`,
+            `  • Rutina ACTIVA: ${active ? `"${active.name.trim()}" [routineId: ${active.id}] (${active.routineDays.length} días)` : 'ninguna'} | Hoy: ${kcal} kcal / ${prot}g P | 14d: ${logs ? `${logs._count._all} series` : '0 registros'}`,
+          ].join('\n');
+        }
+
         const activeBlock = active
           ? [
               `  • Rutina ACTIVA: "${active.name.trim()}" [routineId: ${active.id}] · ${active.weekCount} semanas · creada ${active.createdAt.toISOString().slice(0, 10)} por ${active.trainerId === trainerId ? 'ti' : trainerNameOf(active.trainerId)}`,
@@ -540,10 +620,10 @@ export class ClinicalAgentService implements OnModuleInit {
             ].join('\n')
           : '  • Rutina ACTIVA: ninguna';
 
-        const others = own.filter((r) => !r.isActive);
         const othersLine =
           others.length > 0
             ? `  • Otras rutinas (inactivas): ${others
+                .slice(0, 5)
                 .map(
                   (r) =>
                     `"${r.name.trim()}" [routineId: ${r.id}] (${r.createdAt.toISOString().slice(0, 10)})`,
@@ -584,36 +664,51 @@ export class ClinicalAgentService implements OnModuleInit {
     const startOfToday = new Date(`${todayStr}T00:00:00.000Z`);
     const endOfToday = new Date(`${todayStr}T23:59:59.999Z`);
 
-    const [recentMeals, allRoutines, athleteWorkoutLogs, lastAssessment] =
-      await Promise.all([
-        this.prisma.meal.findMany({
-          where: { userId: athleteId },
-          orderBy: { date: 'desc' },
-          take: 25,
-        }),
-        this.prisma.routine.findMany({
-          where: { clientId: athleteId },
-          include: {
-            routineDays: {
-              orderBy: { dayNumber: 'asc' },
-              include: { exercises: { orderBy: { order: 'asc' } } },
-            },
+    const [
+      recentMeals,
+      activeRoutine,
+      inactiveRoutines,
+      recentWorkoutLogs,
+      lastAssessment,
+    ] = await Promise.all([
+      this.prisma.meal.findMany({
+        where: { userId: athleteId },
+        orderBy: { date: 'desc' },
+        take: 25,
+      }),
+      this.prisma.routine.findFirst({
+        where: { clientId: athleteId, isActive: true },
+        include: {
+          routineDays: {
+            orderBy: { dayNumber: 'asc' },
+            include: { exercises: { orderBy: { order: 'asc' } } },
           },
-          orderBy: [{ isActive: 'desc' }, { createdAt: 'desc' }],
-        }),
-        this.prisma.workoutLog.findMany({
-          where: { userId: athleteId },
-          include: { exercise: true },
-          orderBy: [{ weekNumber: 'asc' }, { createdAt: 'asc' }],
-        }),
-        this.prisma.physicalAssessment.findFirst({
-          where: { clientId: athleteId },
-          orderBy: { date: 'desc' },
-        }),
-      ]);
+        },
+        orderBy: { createdAt: 'desc' },
+      }),
+      this.prisma.routine.findMany({
+        where: { clientId: athleteId, isActive: false },
+        select: { id: true, name: true, createdAt: true },
+        orderBy: { createdAt: 'desc' },
+        take: 15,
+      }),
+      this.prisma.workoutLog.findMany({
+        where: { userId: athleteId },
+        include: { exercise: { select: { name: true } } },
+        orderBy: [{ createdAt: 'desc' }],
+        take: 240,
+      }),
+      this.prisma.physicalAssessment.findFirst({
+        where: { clientId: athleteId },
+        orderBy: [{ date: 'desc' }, { createdAt: 'desc' }],
+      }),
+    ]);
 
-    const activeRoutine = allRoutines.find((r) => r.isActive) ?? null;
-    const inactiveRoutines = allRoutines.filter((r) => !r.isActive);
+    const athleteWorkoutLogs = [...recentWorkoutLogs].sort(
+      (a, b) =>
+        a.weekNumber - b.weekNumber ||
+        a.createdAt.getTime() - b.createdAt.getTime(),
+    );
 
     const todayMeals = recentMeals.filter(
       (m) => m.date >= startOfToday && m.date <= endOfToday,
@@ -733,7 +828,7 @@ export class ClinicalAgentService implements OnModuleInit {
         : '  • Sin series registradas aún en WorkoutLogs.';
 
     const assessmentSummary = lastAssessment
-      ? `Última Valoración Física (${lastAssessment.date.toISOString().slice(0, 10)}): Peso ${lastAssessment.weight ?? '?'}kg, %Grasa ${lastAssessment.fatPercentage ?? '?'}%, %Músculo ${lastAssessment.musclePercentage ?? '?'}%, Cintura ${lastAssessment.waist ?? '?'}cm, Cuello ${lastAssessment.neck ?? '?'}cm, Cadera ${lastAssessment.hip ?? '?'}cm, Espalda ${lastAssessment.back ?? '?'}cm, Brazo D ${lastAssessment.rightArm ?? '?'}cm, Muslo D ${lastAssessment.rightThigh ?? '?'}cm`
+      ? `Última Valoración Física [assessmentId: ${lastAssessment.id}] (${lastAssessment.date.toISOString().slice(0, 10)}): Peso ${lastAssessment.weight ?? '?'}kg, %Grasa ${lastAssessment.fatPercentage ?? '?'}%, %Músculo ${lastAssessment.musclePercentage ?? '?'}%, %Líquido ${lastAssessment.waterPercentage ?? '?'}%, %Óseo ${lastAssessment.bonePercentage ?? '?'}% | Perímetros (cm): Cuello ${lastAssessment.neck ?? '?'}, Espalda/Escápula ${lastAssessment.back ?? '?'}, Pectoral/Busto ${lastAssessment.chest ?? '?'}, Brazo D ${lastAssessment.rightArm ?? '?'} / I ${lastAssessment.leftArm ?? '?'}, Cintura ${lastAssessment.waist ?? '?'}, Cadera ${lastAssessment.hip ?? '?'}, Muslo D ${lastAssessment.rightThigh ?? '?'} / I ${lastAssessment.leftThigh ?? '?'}, Rodilla D ${lastAssessment.rightKnee ?? '?'} / I ${lastAssessment.leftKnee ?? '?'}, Pantorrilla D ${lastAssessment.rightCalf ?? '?'} / I ${lastAssessment.leftCalf ?? '?'}`
       : 'Sin valoraciones antropométricas registradas';
 
     const activeCalories =
@@ -854,9 +949,10 @@ DOMINIO 4 — BLOQUE DE 90 DÍAS (12 SEMANAS · 4 METAS Y MAPA DEL MACROCICLO):
   12) Guardar o actualizar el Mapa del Macrociclo de 90 Días (3 Mesociclos de 4 semanas = 12 semanas):
   {"action":"guardar_mapa_macrociclo","clientId":${cId},"clientName":${cName},"title":"Macrociclo 90 Días (12 Semanas) — Vital Fit Labs","splitType":"Upper / Lower Híbrido (4 días/sem)","weeklyVolumeTarget":"12-16 series/músculo/sem (Zona MAV)","mesocycles":[{"number":1,"weeks":"Semanas 1-4 (Días 1-30)","name":"Mesociclo 1: Base Técnica y MEV-MAV","focus":"Control motor, RIR 2-3 y adherencia a los 3 pilares","volumeRange":"10-12 series/sem"},{"number":2,"weeks":"Semanas 5-8 (Días 31-60)","name":"Mesociclo 2: Sobrecarga Progresiva (Pico MAV)","focus":"Doble progresión de cargas e hipertrofia","volumeRange":"14-16 series/sem"},{"number":3,"weeks":"Semanas 9-12 (Días 61-90)","name":"Mesociclo 3: Intensificación y Récords","focus":"Conquista de las 4 Metas de 90 Días + Deload","volumeRange":"12-15 series/sem + Descarga"}],"rationale":"…"}
 
-DOMINIO 5 — VALORACIÓN FÍSICA / PESAJE Y BITÁCORA CLÍNICA PRIVADA:
-  13) Registrar pesaje en ayunas, % de grasa y/o perímetros corporales (cm):
-  {"action":"registrar_valoracion_fisica","clientId":${cId},"clientName":${cName},"weight":75.2,"unit":"kg","bodyFatPct":15.4,"musclePercentage":42.5,"waist":81,"neck":38,"hip":96,"rightArm":36,"rightThigh":58,"notes":"Control antropométrico","rationale":"…"}
+DOMINIO 5 — VALORACIÓN FÍSICA / PESAJE COMPLETO (18 COLUMNAS NATIVAS) Y BITÁCORA CLÍNICA PRIVADA:
+  13) Registrar o actualizar valoración antropométrica completa (TODOS estos 18 campos existen como columnas nativas reales en la base de datos de Valoraciones; incluye SIEMPRE todos los perímetros y porcentajes que el entrenador te suministre, sin omitir ninguno; usa "updateLatest": true cuando el coach pida completar o corregir la última valoración):
+  {"action":"registrar_valoracion_fisica","clientId":${cId},"clientName":${cName},"weight":60.4,"unit":"kg","bodyFatPct":38.9,"musclePercentage":25.2,"waterPercentage":52.0,"bonePercentage":11.5,"neck":37,"back":113,"chest":99,"rightArm":30.0,"leftArm":30.5,"waist":91,"hip":99,"rightThigh":61,"leftThigh":61,"rightKnee":45,"leftKnee":45,"rightCalf":37,"leftCalf":37,"updateLatest":false,"notes":"Control antropométrico completo","rationale":"…"}
+  (Mapeo exacto de perímetros en cm: neck=Cuello, back=Espalda/Escápula, chest=Pectoral/Pecho/Busto, rightArm=Bíceps/Brazo Derecho, leftArm=Bíceps/Brazo Izquierdo, waist=Cintura, hip=Cadera, rightThigh=Muslo/Pierna Derecha, leftThigh=Muslo/Pierna Izquierda, rightKnee=Rodilla Derecha, leftKnee=Rodilla Izquierda, rightCalf=Pantorrilla Derecha, leftCalf=Pantorrilla Izquierda. NUNCA uses la etiqueta [ACCION_APLICADA]; usa siempre [ACCION_RUTINA].)
   14) Guardar un acuerdo o hallazgo permanente en la Bitácora Clínica Privada del Entrenador:
   {"action":"guardar_nota_clinica","clientId":${cId},"clientName":${cName},"note":"Responde mejor a frecuencia 2 en pierna con prensa en lugar de sentadilla libre","rationale":"…"}
 
@@ -912,10 +1008,12 @@ ${summary}
     const turns: ChatTurn[] = [];
     for (const r of rows) {
       const role = r.role === aiRole ? 'model' : 'user';
+      const sanitized =
+        role === 'model' ? sanitizeHistoryForModel(r.content) : r.content;
       const content =
-        r.content.length > HISTORY_MESSAGE_MAX_CHARS
-          ? `${r.content.slice(0, HISTORY_MESSAGE_MAX_CHARS)}…`
-          : r.content;
+        sanitized.length > HISTORY_MESSAGE_MAX_CHARS
+          ? `${sanitized.slice(0, HISTORY_MESSAGE_MAX_CHARS)}…`
+          : sanitized;
       const last = turns[turns.length - 1];
       if (last && last.role === role) last.content += `\n\n${content}`;
       else turns.push({ role, content });
@@ -928,44 +1026,89 @@ ${summary}
 
   private attempts(): Attempt[] {
     const list: Attempt[] = [];
-    if (this.mimoApiKey) {
-      for (const model of MIMO_MODELS) {
-        list.push({ kind: 'mimo', model, label: `MiMo ${model} (Primario)` });
-      }
-    }
     for (const model of GEMINI_MODELS) {
       this.geminiKeys.forEach((key, k) =>
         list.push({
           kind: 'gemini',
           key,
           model,
-          label: `${model} (Gemini respaldo #${k + 1})`,
+          label: `${model} (Gemini #${k + 1})`,
         }),
       );
+    }
+    if (this.mimoApiKey) {
+      for (const model of MIMO_MODELS) {
+        list.push({ kind: 'mimo', model, label: `MiMo ${model} (Respaldo)` });
+      }
     }
     return list;
   }
 
   private coolDown(attempt: Attempt, error: string) {
     const now = Date.now();
-    if (/\b503\b|overloaded|high demand|unavailable/i.test(error)) {
-      this.cooldowns.set(`model:${attempt.model}`, now + 2 * 60_000);
+    const providerKey = `provider:${attempt.kind}:${attempt.key ?? 'mimo'}`;
+    const modelKey = `key:${attempt.model}:${attempt.key ?? 'mimo'}`;
+
+    if (
+      /\b(401|402|403)\b|insufficient_balance|insufficient account balance|payment required|api key not valid/i.test(
+        error,
+      )
+    ) {
+      // Si una cuenta agota saldo (402) o credencial, silencia todo ese proveedor/llave por 2 horas
+      this.cooldowns.set(providerKey, now + 120 * 60_000);
+    } else if (/\b503\b|overloaded|high demand|unavailable/i.test(error)) {
+      this.cooldowns.set(`model:${attempt.model}`, now + 60_000);
     } else if (/\b429\b|quota|rate limit|exhausted/i.test(error)) {
-      this.cooldowns.set(
-        `key:${attempt.model}:${attempt.key ?? 'mimo'}`,
-        now + 10 * 60_000,
-      );
-    } else if (/\b404\b|not found|not supported/i.test(error)) {
-      this.cooldowns.set(`model:${attempt.model}`, now + 60 * 60_000);
+      this.cooldowns.set(modelKey, now + 3 * 60_000);
+    } else if (
+      /\b404\b|not found|not supported|no longer available/i.test(error)
+    ) {
+      // Importante: enfriar SOLO para esa llave+modelo (una llave nueva puede no tener 2.5 mientras otra sí)
+      this.cooldowns.set(modelKey, now + 60 * 60_000);
     }
   }
 
   private isCoolingDown(attempt: Attempt): boolean {
     const now = Date.now();
     return [
+      `provider:${attempt.kind}:${attempt.key ?? 'mimo'}`,
       `model:${attempt.model}`,
       `key:${attempt.model}:${attempt.key ?? 'mimo'}`,
     ].some((k) => (this.cooldowns.get(k) ?? 0) > now);
+  }
+
+  private async acquireAiSlot(deadline: number): Promise<boolean> {
+    if (this.activeAiCalls < MAX_CONCURRENT_AI_CALLS) {
+      this.activeAiCalls++;
+      return true;
+    }
+    return new Promise<boolean>((resolve) => {
+      let settled = false;
+      const timer = setTimeout(
+        () => {
+          if (settled) return;
+          settled = true;
+          const idx = this.aiWaitQueue.indexOf(grant);
+          if (idx >= 0) this.aiWaitQueue.splice(idx, 1);
+          resolve(false);
+        },
+        Math.max(100, deadline - Date.now() - MIN_ATTEMPT_MS),
+      );
+      const grant = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        this.activeAiCalls++;
+        resolve(true);
+      };
+      this.aiWaitQueue.push(grant);
+    });
+  }
+
+  private releaseAiSlot() {
+    this.activeAiCalls = Math.max(0, this.activeAiCalls - 1);
+    const next = this.aiWaitQueue.shift();
+    if (next) next();
   }
 
   private async callWithFailover(
@@ -974,43 +1117,97 @@ ${summary}
     deadline: number,
     preferred?: Attempt,
   ): Promise<ModelReply | null> {
-    const all = this.attempts();
-    const ordered = preferred
-      ? [
-          preferred,
-          ...all.filter(
-            (a) => !(a.model === preferred.model && a.key === preferred.key),
-          ),
-        ]
-      : all;
-
-    const allCooling = ordered.every((a) => this.isCoolingDown(a));
-    for (const attempt of ordered) {
-      if (!allCooling && this.isCoolingDown(attempt)) continue;
-      const remaining = deadline - Date.now();
-      if (remaining < MIN_ATTEMPT_MS) break;
-      const timeout = Math.min(MAX_ATTEMPT_MS, remaining);
-      const startedAt = Date.now();
-      try {
-        const text =
-          attempt.kind === 'gemini'
-            ? await this.callGemini(attempt, systemInstruction, turns, timeout)
-            : await this.callMimo(attempt, systemInstruction, turns, timeout);
-        if (!text.trim()) throw new Error('respuesta vacía');
-        this.logger.log(
-          `🩺 [${attempt.label}] respondió en ${((Date.now() - startedAt) / 1000).toFixed(1)} s`,
-        );
-        return { text, provider: attempt.label, attempt };
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        this.coolDown(attempt, msg);
-        this.logger.warn(
-          `⚠️ [${attempt.label}] falló tras ${((Date.now() - startedAt) / 1000).toFixed(1)} s: ${msg.slice(-160)}`,
-        );
-      }
+    const acquired = await this.acquireAiSlot(deadline);
+    if (!acquired) {
+      this.logger.warn(
+        '⏳ Cola concurrente de IA llena hasta agotar presupuesto de tiempo.',
+      );
+      return null;
     }
-    this.logger.error('🚨 Ningún proveedor de IA respondió a tiempo.');
-    return null;
+
+    try {
+      const all = this.attempts();
+      const ordered = preferred
+        ? [
+            preferred,
+            ...all.filter(
+              (a) => !(a.model === preferred.model && a.key === preferred.key),
+            ),
+          ]
+        : all;
+
+      const allCooling = ordered.every((a) => this.isCoolingDown(a));
+      for (const attempt of ordered) {
+        if (!allCooling && this.isCoolingDown(attempt)) continue;
+        const remaining = deadline - Date.now();
+        if (remaining < MIN_ATTEMPT_MS) break;
+        const timeout = Math.min(MAX_ATTEMPT_MS, remaining);
+        const startedAt = Date.now();
+        try {
+          const text =
+            attempt.kind === 'gemini'
+              ? await this.callGemini(
+                  attempt,
+                  systemInstruction,
+                  turns,
+                  timeout,
+                )
+              : await this.callMimo(attempt, systemInstruction, turns, timeout);
+          if (!text.trim()) throw new Error('respuesta vacía');
+          this.logger.log(
+            `🩺 [${attempt.label}] respondió en ${((Date.now() - startedAt) / 1000).toFixed(1)} s`,
+          );
+          return { text, provider: attempt.label, attempt };
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          // Micro-reintento con jitter ante 429/503 transitorios antes de penalizar el proveedor
+          if (
+            /\b(429|503)\b|overloaded|rate limit/i.test(msg) &&
+            deadline - Date.now() > MIN_ATTEMPT_MS + 1500
+          ) {
+            await new Promise((r) =>
+              setTimeout(r, 350 + Math.floor(Math.random() * 550)),
+            );
+            try {
+              const retryTimeout = Math.min(
+                MAX_ATTEMPT_MS,
+                deadline - Date.now(),
+              );
+              const retryText =
+                attempt.kind === 'gemini'
+                  ? await this.callGemini(
+                      attempt,
+                      systemInstruction,
+                      turns,
+                      retryTimeout,
+                    )
+                  : await this.callMimo(
+                      attempt,
+                      systemInstruction,
+                      turns,
+                      retryTimeout,
+                    );
+              if (retryText.trim()) {
+                this.logger.log(
+                  `🩺 [${attempt.label}] respondió tras micro-reintento en ${((Date.now() - startedAt) / 1000).toFixed(1)} s`,
+                );
+                return { text: retryText, provider: attempt.label, attempt };
+              }
+            } catch {
+              // Continúa al siguiente proveedor en la cadena de failover
+            }
+          }
+          this.coolDown(attempt, msg);
+          this.logger.warn(
+            `⚠️ [${attempt.label}] falló tras ${((Date.now() - startedAt) / 1000).toFixed(1)} s: ${msg.slice(-160)}`,
+          );
+        }
+      }
+      this.logger.error('🚨 Ningún proveedor de IA respondió a tiempo.');
+      return null;
+    } finally {
+      this.releaseAiSlot();
+    }
   }
 
   private async callGemini(

@@ -13,25 +13,24 @@ export class GeminiDietRecommenderAdapter
   private geminiKeys: string[] = [];
   private mimoApiKey: string | null = null;
   private mimoBaseUrl = 'https://api.xiaomimimo.com/v1';
+  private mimoDisabledUntil = 0;
 
   private getModelsForKey(key: string): string[] {
     if (key.startsWith('AQ.')) {
       return [
+        'gemini-3.5-flash',
+        'gemini-3.6-flash',
         'gemini-3.5-flash-lite',
         'gemini-3.1-flash-lite',
-        'gemini-3.6-flash',
-        'gemini-3.7-flash',
-        'gemini-3.5-flash',
       ];
     } else {
       return [
+        'gemini-3.5-flash',
+        'gemini-3.6-flash',
         'gemini-3.5-flash-lite',
         'gemini-3.1-flash-lite',
-        'gemini-3.6-flash',
-        'gemini-3.7-flash',
-        'gemini-3.5-flash',
-        'gemini-2.5-flash-lite',
         'gemini-2.5-flash',
+        'gemini-2.5-flash-lite',
       ];
     }
   }
@@ -172,63 +171,7 @@ Usa siempre un lenguaje cercano, muy fácil de entender, sin tecnicismos confuso
       parts: [{ text: msg.content }],
     }));
 
-    // 1. INTENTO PRIMARIO: Xiaomi MiMo (más rápido, sin saturación de cuota)
-    if (this.mimoApiKey) {
-      for (const mimoModel of ['mimo-v2.6-pro-ultraspeed', 'mimo-v2.6-pro', 'mimo-v2.6-flash']) {
-        try {
-          const messages = [
-            {
-              role: 'system',
-              content:
-                systemInstruction +
-                '\n\nCONTEXTO NUTRICIONAL DEL USUARIO:\n' +
-                (userContextString || 'Ningún dato específico configurado.'),
-            },
-            ...history.map((h) => ({
-              role: h.role === 'ai' ? ('assistant' as const) : ('user' as const),
-              content: h.content,
-            })),
-            { role: 'user' as const, content: promptStr },
-          ];
-
-          const response = await fetch(`${this.mimoBaseUrl}/chat/completions`, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              Authorization: `Bearer ${this.mimoApiKey}`,
-            },
-            body: JSON.stringify({
-              model: mimoModel,
-              messages,
-              temperature: 0.6,
-            }),
-            signal: AbortSignal.timeout(15000),
-          });
-
-          if (response.ok) {
-            const data = await response.json();
-            const content = data?.choices?.[0]?.message?.content;
-            if (content) {
-              this.logger.log(
-                `✅ Recomendación dietética generada exitosamente con Xiaomi MiMo (${mimoModel}) [PRIMARIO]`,
-              );
-              return content;
-            }
-          } else {
-            this.logger.warn(
-              `⚠️ MiMo (${mimoModel}) respondió status ${response.status}`,
-            );
-          }
-        } catch (mimoErr: any) {
-          this.logger.warn(
-            `⚠️ Xiaomi MiMo (${mimoModel}) falló (${mimoErr?.message || mimoErr}). Conmutando...`,
-          );
-        }
-      }
-      this.logger.log('🔄 Conmutando a Gemini como respaldo para recomendación dietética...');
-    }
-
-    // 2. RESPALDO: Cascada Multi-Modelo por todas las llaves de Gemini
+    // 1. PRIMARIO: Cascada Multi-Modelo por todas las llaves de Gemini 3.5/3.6
     for (let k = 0; k < this.geminiKeys.length; k++) {
       const key = this.geminiKeys[k];
       const keyShort = `...${key.slice(-4)}`;
@@ -269,8 +212,8 @@ Usa siempre un lenguaje cercano, muy fácil de entender, sin tecnicismos confuso
           const generatePromise = chat.sendMessage(promptStr);
           const timeoutPromise = new Promise<never>((_, reject) =>
             setTimeout(
-              () => reject(new Error(`Timeout de 6s en ${modelName}`)),
-              6000,
+              () => reject(new Error(`Timeout de 14s en ${modelName}`)),
+              14000,
             ),
           );
 
@@ -279,7 +222,7 @@ Usa siempre un lenguaje cercano, muy fácil de entender, sin tecnicismos confuso
           const reply = result.response.text();
           if (reply) {
             this.logger.log(
-              `✅ Recomendación dietética generada exitosamente con [${modelName}] (Clave #${k + 1} ${keyShort}) [RESPALDO]`,
+              `✅ Recomendación dietética generada con [${modelName}] (Clave #${k + 1} ${keyShort})`,
             );
             return reply;
           }
@@ -287,6 +230,70 @@ Usa siempre un lenguaje cercano, muy fácil de entender, sin tecnicismos confuso
           const errMsg = e instanceof Error ? e.message : String(e);
           this.logger.warn(
             `⚠️ [${modelName}] en Clave #${k + 1} (${keyShort}) falló (${errMsg.slice(0, 80)}). Conmutando...`,
+          );
+        }
+      }
+    }
+
+    // 2. RESPALDO: Xiaomi MiMo (corte inmediato ante 402 sin saldo)
+    if (this.mimoApiKey && Date.now() >= this.mimoDisabledUntil) {
+      for (const mimoModel of [
+        'mimo-v2.6-pro-ultraspeed',
+        'mimo-v2.6-pro',
+        'mimo-v2.6-flash',
+      ]) {
+        try {
+          const messages = [
+            {
+              role: 'system',
+              content:
+                systemInstruction +
+                '\n\nCONTEXTO NUTRICIONAL DEL USUARIO:\n' +
+                (userContextString || 'Ningún dato específico configurado.'),
+            },
+            ...history.map((h) => ({
+              role:
+                h.role === 'ai' ? ('assistant' as const) : ('user' as const),
+              content: h.content,
+            })),
+            { role: 'user' as const, content: promptStr },
+          ];
+
+          const response = await fetch(`${this.mimoBaseUrl}/chat/completions`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${this.mimoApiKey}`,
+            },
+            body: JSON.stringify({
+              model: mimoModel,
+              messages,
+              temperature: 0.6,
+            }),
+            signal: AbortSignal.timeout(15000),
+          });
+
+          if (response.status === 402 || response.status === 401) {
+            this.mimoDisabledUntil = Date.now() + 120 * 60_000;
+            this.logger.warn(
+              `⚠️ MiMo desactivado temporalmente (HTTP ${response.status}).`,
+            );
+            break;
+          }
+
+          if (response.ok) {
+            const data = await response.json();
+            const content = data?.choices?.[0]?.message?.content;
+            if (content) {
+              this.logger.log(
+                `✅ Recomendación dietética generada con Xiaomi MiMo (${mimoModel}) [RESPALDO]`,
+              );
+              return content;
+            }
+          }
+        } catch (mimoErr: any) {
+          this.logger.warn(
+            `⚠️ Xiaomi MiMo (${mimoModel}) falló (${mimoErr?.message || mimoErr}).`,
           );
         }
       }
