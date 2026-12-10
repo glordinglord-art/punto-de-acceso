@@ -96,24 +96,39 @@ function computeAthleteTriage(client: User): AthleteTriageInfo {
     }
   }
 
-  // 3. Reporte Semanal
+  // 3. Reporte Semanal (Solo exigible cuando el atleta lleva >= 7 días en su ciclo)
+  const pact = anamnesis.heroPact || {};
+  const startStr =
+    pact.startDate ||
+    anamnesis.discoveryCompletedAt?.slice(0, 10) ||
+    client.createdAt?.slice(0, 10);
+  const elapsedDays = startStr
+    ? Math.max(
+        1,
+        Math.floor((Date.now() - new Date(startStr).getTime()) / 86_400_000) +
+          1,
+      )
+    : 1;
+
   const lastReport =
     weeklyReports.length > 0
       ? weeklyReports[weeklyReports.length - 1]
       : null;
   const lastReportWeek = lastReport ? Number(lastReport.weekNumber) : null;
   let reportPending = false;
-  if (lastReport) {
-    const daysSince = Math.floor(
-      (Date.now() - new Date(lastReport.publishedAt).getTime()) /
-        (1000 * 60 * 60 * 24),
-    );
-    if (daysSince > 7) reportPending = true;
-  } else {
-    reportPending = true;
+  if (elapsedDays >= 7) {
+    if (lastReport) {
+      const daysSince = Math.floor(
+        (Date.now() - new Date(lastReport.publishedAt).getTime()) /
+          (1000 * 60 * 60 * 24),
+      );
+      if (daysSince >= 7) reportPending = true;
+    } else {
+      reportPending = true;
+    }
   }
 
-  // 4. Semáforo Global
+  // 4. Semáforo Global (Por excepción real, sin falsas alarmas en atletas recién creados)
   let globalStatus: "optimal" | "warning" | "critical" = "optimal";
   if (sleepStatus === "critical" || weightStatus === "critical") {
     globalStatus = "critical";
@@ -122,8 +137,6 @@ function computeAthleteTriage(client: User): AthleteTriageInfo {
     sleepStatus === "warning" ||
     weightStatus === "warning"
   ) {
-    globalStatus = "warning";
-  } else if (sleepStatus === "unknown" && weightStatus === "unknown") {
     globalStatus = "warning";
   }
 

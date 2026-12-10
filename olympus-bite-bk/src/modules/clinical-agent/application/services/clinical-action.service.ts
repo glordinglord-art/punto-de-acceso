@@ -2411,14 +2411,12 @@ export class ClinicalActionService {
 
   private buildFollowUp(
     result: Payload,
-    raw: Payload,
-    athlete: Athlete,
+    _raw: Payload,
+    _athlete: Athlete,
   ): string {
-    const rationale = asString(raw.rationale);
     const versionNote = result.versioned
-      ? '\n\n🗂️ Como el atleta ya tenía series registradas, guardé la versión anterior como inactiva para no perder su historial.'
+      ? ' *(Versión previa preservada como inactiva para proteger su historial de series)*.'
       : '';
-    const why = rationale ? `\n\n🧠 **Criterio:** ${rationale}` : '';
     const header: Record<string, string> = {
       sustituir_ejercicio: '🩺 **Ajuste aplicado**',
       reemplazar_dia: '⚡ **Día rediseñado**',
@@ -2428,7 +2426,8 @@ export class ClinicalActionService {
       crear_rutina: '✨ **Nueva rutina activada**',
       eliminar_rutina: '🗑️ **Rutina eliminada**',
       modificar_rutina: '✏️ **Rutina actualizada**',
-      actualizar_metas_nutricionales: '🥗 **Nutrición e hidratación sincronizadas**',
+      actualizar_metas_nutricionales:
+        '🥗 **Nutrición e hidratación sincronizadas**',
       actualizar_perfil_atleta: '👤 **Perfil, salud y sueño actualizados**',
       actualizar_pacto_90_dias: '🎯 **Pacto de 90 Días calibrado**',
       guardar_mapa_macrociclo: '🗺️ **Mapa del Macrociclo (90 Días) guardado**',
@@ -2437,23 +2436,7 @@ export class ClinicalActionService {
       guardar_nota_clinica: '🔒 **Bitácora clínica privada actualizada**',
     };
     const action = String(result.action);
-    let next = '';
-    if (action === 'crear_rutina') {
-      next = `\n\n📌 ¿Quieres que ajustemos también las metas de calorías, macros y agua de ${athlete.name} para sostener este estímulo?`;
-    } else if (
-      [
-        'sustituir_ejercicio',
-        'reemplazar_dia',
-        'agregar_ejercicio',
-        'eliminar_ejercicio',
-        'actualizar_carga_ejercicio',
-        'modificar_rutina',
-      ].includes(action)
-    ) {
-      next =
-        '\n\n📌 Recomiendo revisar sensaciones y RIR en la próxima sesión.';
-    }
-    return `${header[action] ?? '✅ **Acción aplicada**'}: ${String(result.message)}${why}${versionNote}${next}`;
+    return `${header[action] ?? '✅ **Acción aplicada**'}: ${String(result.message)}${versionNote}`;
   }
 }
 

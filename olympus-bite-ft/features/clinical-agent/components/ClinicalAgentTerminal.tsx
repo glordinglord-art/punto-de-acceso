@@ -11,9 +11,11 @@ import {
   Bot,
   User as UserIcon,
   Zap,
+  CheckCheck,
 } from 'lucide-react';
 import { toast } from 'react-hot-toast';
 import { cn } from '@/shared/lib/utils';
+import { useConfirm } from '@/shared/contexts/ConfirmContext';
 import ReactMarkdown from 'react-markdown';
 import {
   clinicalAgentService,
@@ -40,10 +42,12 @@ export function ClinicalAgentTerminal({
   trainerId,
   trainerName,
 }: ClinicalAgentTerminalProps) {
+  const { confirm } = useConfirm();
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
   const [fetchingHistory, setFetchingHistory] = useState(true);
+  const [batchSignals, setBatchSignals] = useState<Record<string, number>>({});
   const scrollRef = useRef<HTMLDivElement>(null);
 
   const scrollToBottom = () => {
@@ -117,7 +121,14 @@ export function ClinicalAgentTerminal({
   };
 
   const handleClear = async () => {
-    if (!confirm('¿Deseas reiniciar la memoria del chat clínico?')) return;
+    const ok = await confirm({
+      title: '¿Reiniciar memoria del Co-Piloto General?',
+      description:
+        'Se limpiará el historial de conversación general (los expedientes y notas privadas de tus atletas se conservan intactos).',
+      confirmText: 'Reiniciar chat',
+      variant: 'danger',
+    });
+    if (!ok) return;
     try {
       await clinicalAgentService.clearHistory(trainerId);
       setMessages([]);
@@ -143,7 +154,7 @@ export function ClinicalAgentTerminal({
   };
 
   return (
-    <div className="flex flex-col h-[calc(100vh-140px)] max-h-[900px] w-full rounded-[32px] border border-white/10 bg-gradient-to-br from-[#0B0D14] via-[#080A0F] to-[#040508] shadow-2xl overflow-hidden relative backdrop-blur-2xl">
+    <div className="flex flex-col h-[calc(100dvh-168px)] sm:h-[calc(100vh-140px)] max-h-[900px] w-full rounded-[28px] sm:rounded-[32px] border border-white/10 bg-gradient-to-br from-[#0B0D14] via-[#080A0F] to-[#040508] shadow-2xl overflow-hidden relative backdrop-blur-2xl">
       {/* Ambient background glows */}
       <div className="absolute top-0 right-1/4 w-96 h-96 bg-cyan-500/10 rounded-full blur-[100px] pointer-events-none" />
       <div className="absolute bottom-0 left-1/4 w-96 h-96 bg-emerald-500/10 rounded-full blur-[100px] pointer-events-none" />
@@ -314,6 +325,30 @@ export function ClinicalAgentTerminal({
                             </ReactMarkdown>
                           </div>
 
+                          {actions.filter((a) => a.status === 'pending').length >
+                            1 && (
+                            <div className="mt-3 flex justify-end">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setBatchSignals((prev) => ({
+                                    ...prev,
+                                    [msg.id]: (prev[msg.id] || 0) + 1,
+                                  }))
+                                }
+                                className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 px-3.5 py-2 text-[11px] font-black uppercase tracking-wider text-slate-950 shadow-lg shadow-emerald-500/20 transition cursor-pointer"
+                              >
+                                <CheckCheck className="w-3.5 h-3.5" />
+                                Autorizar todas las propuestas (
+                                {
+                                  actions.filter((a) => a.status === 'pending')
+                                    .length
+                                }
+                                )
+                              </button>
+                            </div>
+                          )}
+
                           {/* Una tarjeta por accion propuesta en el mensaje */}
                           {actions.map((a) => (
                             <ClinicalRoutineProposalCard
@@ -323,6 +358,7 @@ export function ClinicalAgentTerminal({
                               messageId={msg.id}
                               actionIndex={a.index}
                               trainerId={trainerId}
+                              forceApplySignal={batchSignals[msg.id] || 0}
                               onApplied={handleActionApplied}
                             />
                           ))}
