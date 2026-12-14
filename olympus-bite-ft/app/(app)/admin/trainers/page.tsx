@@ -12,7 +12,6 @@ import { adminService } from '@/features/admin/services/admin.service';
 import { gymsService } from '@/features/gyms/services/gyms.service';
 import type { TrainerRosterItem } from '@/features/admin/types/admin.types';
 import type { Gym } from '@/features/gyms/types/gyms.types';
-import { LinkTrainersModal } from '@/features/admin/components/LinkTrainersModal';
 import {
   Users,
   MapPin,
@@ -51,7 +50,6 @@ export default function AdminTrainersPage() {
 
   // Assign Sede Modal
   const [assignModalOpen, setAssignModalOpen] = useState(false);
-  const [linkModalOpen, setLinkModalOpen] = useState(false);
   const [selectedTrainer, setSelectedTrainer] = useState<TrainerRosterItem | null>(null);
   const [targetBranchId, setTargetBranchId] = useState<string>('');
   const [targetGymId, setTargetGymId] = useState<string>('');
@@ -181,21 +179,11 @@ export default function AdminTrainersPage() {
         title="Gestión de Entrenadores"
         subtitle="Supervisa la cartera de atletas de cada coach y asigna sedes operativas"
         action={
-          <div className="grid grid-cols-2 sm:flex items-center gap-2 w-full sm:w-auto">
-            <Button
-              onClick={() => setLinkModalOpen(true)}
-              variant="primary"
-              size="sm"
-              className="font-condensed uppercase tracking-wider font-bold shadow-md shadow-red-500/20"
-            >
-              <Link2 className="w-4 h-4 mr-1.5" /> Enlazar Entrenadores
+          <Link href="/admin" className="w-full sm:w-auto">
+            <Button variant="secondary" size="sm" className="w-full justify-center">
+              <ArrowLeft className="w-4 h-4 mr-1.5" /> Volver
             </Button>
-            <Link href="/admin" className="w-full sm:w-auto">
-              <Button variant="secondary" size="sm" className="w-full justify-center">
-                <ArrowLeft className="w-4 h-4 mr-1.5" /> Volver
-              </Button>
-            </Link>
-          </div>
+          </Link>
         }
       />
 
@@ -524,14 +512,6 @@ export default function AdminTrainersPage() {
           </div>
         </form>
       </Modal>
-
-      {/* ── Modal Enlazar Entrenadores / Cartera Compartida ── */}
-      <LinkTrainersModal
-        isOpen={linkModalOpen}
-        onClose={() => setLinkModalOpen(false)}
-        trainers={trainers}
-        onSuccess={loadData}
-      />
 
       {/* ── Action Sheet Modal para Opciones de Entrenador (3 puntitos) ── */}
       {selectedMenuTrainer && (
