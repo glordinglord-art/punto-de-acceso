@@ -335,21 +335,38 @@ function ReelExerciseSlide({
           </span>
         </button>
 
-        {/* Biomechanical Guide Button */}
-        {resolvedDict && (
-          <button
-            type="button"
-            onClick={() => onOpenGuide(resolvedDict)}
-            className="flex flex-col items-center gap-1 group cursor-pointer active:scale-90 transition"
-          >
-            <div className="w-11 h-11 rounded-full bg-black/65 hover:bg-white/15 border border-white/15 flex items-center justify-center text-white backdrop-blur-xl transition">
-              <BookOpen className="w-4 h-4" />
-            </div>
-            <span className="text-[9px] font-bold uppercase tracking-wider text-neutral-300">
-              Técnica
-            </span>
-          </button>
-        )}
+        {/* Biomechanical Guide Button — always available */}
+        <button
+          type="button"
+          onClick={() =>
+            onOpenGuide(
+              resolvedDict
+                ? { ...resolvedDict, name: exercise.name }
+                : {
+                    id: exercise.id,
+                    name: exercise.name,
+                    muscleGroup: exercise.muscleGroup,
+                    equipment: null,
+                    target: null,
+                    secondaryMuscles: [],
+                    gifUrl: exercise.gifUrl ?? null,
+                    imageUrl: exercise.imageUrl ?? null,
+                    instructionsEs: exercise.instructionsEs ?? null,
+                    instructionStepsEs: undefined,
+                    attribution: null,
+                    createdAt: "",
+                  },
+            )
+          }
+          className="flex flex-col items-center gap-1 group cursor-pointer active:scale-90 transition"
+        >
+          <div className="w-11 h-11 rounded-full bg-black/65 hover:bg-white/15 border border-white/15 flex items-center justify-center text-white backdrop-blur-xl transition">
+            <BookOpen className="w-4 h-4" />
+          </div>
+          <span className="text-[9px] font-bold uppercase tracking-wider text-neutral-300">
+            Técnica
+          </span>
+        </button>
 
         {/* Quick Unit Switcher (kg / lbs) */}
         <button

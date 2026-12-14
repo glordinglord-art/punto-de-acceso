@@ -4,16 +4,22 @@ import { useState } from "react";
 import { Modal } from "@/shared/components/ui/Modal";
 import { MUSCLE_GROUPS } from "@/shared/lib/constants";
 import type { ExerciseDict } from "../services/exercise-dictionary.service";
+import {
+  formatPedagogicalSteps,
+  translateFitnessTerm,
+} from "../utils/exercise-matching";
 import { Dumbbell, Target, Info } from "lucide-react";
 
 interface ExerciseInfoModalProps {
   exercise: ExerciseDict | null;
+  displayName?: string;
   isOpen: boolean;
   onClose: () => void;
 }
 
 export function ExerciseInfoModal({
   exercise,
+  displayName,
   isOpen,
   onClose,
 }: ExerciseInfoModalProps) {
@@ -23,9 +29,10 @@ export function ExerciseInfoModal({
 
   const muscleInfo =
     MUSCLE_GROUPS[exercise.muscleGroup as keyof typeof MUSCLE_GROUPS];
-  const steps = exercise.instructionStepsEs ?? [];
-  const hasInstructions =
-    steps.length > 0 || (exercise.instructionsEs && exercise.instructionsEs.length > 0);
+  const pedagogicalSteps = formatPedagogicalSteps(
+    exercise,
+    exercise.muscleGroup,
+  );
 
   return (
     <Modal isOpen={isOpen} onClose={onClose} title="">
@@ -51,10 +58,10 @@ export function ExerciseInfoModal({
           </div>
         )}
 
-        {/* Nombre y badges */}
+        {/* Nombre y badges en español */}
         <div className="text-center space-y-2">
           <h3 className="text-xl font-black uppercase tracking-tight text-white leading-tight">
-            {exercise.name}
+            {displayName || exercise.name}
           </h3>
           <div className="flex flex-wrap items-center justify-center gap-2">
             {muscleInfo && (
@@ -66,12 +73,12 @@ export function ExerciseInfoModal({
             {exercise.equipment && (
               <span className="inline-flex items-center gap-1.5 rounded-lg bg-blue-500/15 px-3 py-1.5 text-xs font-bold uppercase tracking-wider text-blue-400 border border-blue-500/20">
                 <Dumbbell className="w-3 h-3" />
-                {exercise.equipment}
+                {translateFitnessTerm(exercise.equipment)}
               </span>
             )}
             {exercise.target && (
               <span className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500/15 px-3 py-1.5 text-xs font-bold uppercase tracking-wider text-emerald-400 border border-emerald-500/20">
-                {exercise.target}
+                {translateFitnessTerm(exercise.target)}
               </span>
             )}
           </div>
@@ -89,40 +96,37 @@ export function ExerciseInfoModal({
                   key={i}
                   className="rounded-md bg-white/8 px-2.5 py-1 text-xs font-medium text-slate-300 border border-white/5"
                 >
-                  {m}
+                  {translateFitnessTerm(m)}
                 </span>
               ))}
             </div>
           </div>
         )}
 
-        {/* Instrucciones paso a paso */}
-        {hasInstructions && (
-          <div className="space-y-3">
+        {/* Instrucciones pedagógicas en 3 pasos claros */}
+        {pedagogicalSteps.length > 0 && (
+          <div className="space-y-2.5">
             <div className="flex items-center gap-2">
-              <Info className="w-4 h-4 text-primary-400" />
-              <p className="text-xs font-bold uppercase tracking-widest text-slate-400">
-                Cómo hacerlo
+              <Info className="w-4 h-4 text-cyan-400" />
+              <p className="text-xs font-bold uppercase tracking-widest text-slate-300">
+                Guía Rápida de Ejecución
               </p>
             </div>
-            {steps.length > 0 ? (
-              <ol className="space-y-2.5 pl-1">
-                {steps.map((step, i) => (
-                  <li key={i} className="flex gap-3 items-start">
-                    <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-primary-500/20 text-xs font-bold text-primary-400 mt-0.5">
-                      {i + 1}
-                    </span>
-                    <p className="text-sm text-slate-300 leading-relaxed">
-                      {step}
-                    </p>
-                  </li>
-                ))}
-              </ol>
-            ) : exercise.instructionsEs ? (
-              <p className="text-sm text-slate-300 leading-relaxed pl-1">
-                {exercise.instructionsEs}
-              </p>
-            ) : null}
+            <div className="space-y-2">
+              {pedagogicalSteps.map((step, i) => (
+                <div
+                  key={i}
+                  className="rounded-2xl bg-white/[0.04] border border-white/[0.08] p-3 space-y-0.5"
+                >
+                  <p className="text-[11px] font-black uppercase tracking-wider text-cyan-300">
+                    {step.title}
+                  </p>
+                  <p className="text-xs sm:text-sm text-slate-200 leading-relaxed">
+                    {step.text}
+                  </p>
+                </div>
+              ))}
+            </div>
           </div>
         )}
 

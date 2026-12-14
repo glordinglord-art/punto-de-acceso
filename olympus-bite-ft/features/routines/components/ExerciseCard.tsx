@@ -380,6 +380,7 @@ export function ExerciseCard({
       {resolvedDict && (
         <ExerciseInfoModal
           exercise={resolvedDict}
+          displayName={exercise.name}
           isOpen={showGuide}
           onClose={() => setShowGuide(false)}
         />
