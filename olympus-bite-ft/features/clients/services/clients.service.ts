@@ -172,7 +172,30 @@ export const clientsService = {
 
   linkClient: (trainerId: string, email: string) =>
     api.patch<ApiResponse<User>>(`/users/trainer/${trainerId}/link-client`, { email }),
-    
+
+  getCoaches: () =>
+    api.get<
+      ApiResponse<
+        Array<{
+          id: string;
+          name: string;
+          email: string;
+          avatarUrl?: string | null;
+          role: string;
+        }>
+      >
+    >('/users/coaches'),
+
+  getSharedCoaches: (clientId: string, trainerId?: string) =>
+    api.get<ApiResponse<string[]>>(
+      `/users/${clientId}/shared-coaches${trainerId ? `?trainerId=${trainerId}` : ''}`,
+    ),
+
+  shareWithCoaches: (
+    clientId: string,
+    data: { trainerId: string; coachIds: string[] },
+  ) => api.put<ApiResponse<string[]>>(`/users/${clientId}/share-coaches`, data),
+
   deleteClient: (id: string) =>
     api.delete<ApiResponse<void>>(`/users/${id}`),
 };

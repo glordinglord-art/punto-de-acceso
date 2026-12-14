@@ -6,6 +6,7 @@ import {
   Patch,
   Param,
   Body,
+  Query,
   HttpCode,
   HttpStatus,
   NotFoundException,
@@ -50,6 +51,16 @@ export class UsersController {
     private readonly userRepository: UserRepositoryPort,
     private readonly prisma: PrismaService,
   ) {}
+
+  @Get('coaches')
+  async getCoaches() {
+    const coaches = await this.prisma.user.findMany({
+      where: { role: { in: ['trainer', 'admin', 'super_admin'] } },
+      select: { id: true, name: true, email: true, avatarUrl: true, role: true },
+      orderBy: { name: 'asc' },
+    });
+    return { success: true, data: coaches };
+  }
 
   @Get(':id')
   async getUser(@Param('id') id: string) {
@@ -783,6 +794,119 @@ export class UsersController {
       message: `Fase biológica actualizada a "${dto.phase}". Requerimientos metabólicos recalculados: ${targetCalories} kcal.`,
       data: UserResponseDto.fromEntity(updated),
     };
+  }
+
+  @Get(':id/shared-coaches')
+  async getSharedCoaches(
+    @Param('id') clientId: string,
+    @Query('trainerId') trainerId?: string,
+  ) {
+    const links = await (this.prisma.trainerColleague as any).findMany({
+      where: trainerId
+        ? {
+            OR: [{ trainerAId: trainerId }, { trainerBId: trainerId }],
+          }
+        : undefined,
+    });
+
+    const coachIds = new Set<string>();
+    for (const link of links) {
+      const sharedIds: string[] = Array.isArray(link.sharedClientIds)
+        ? link.sharedClientIds
+        : [];
+      const sharesThisClient =
+        sharedIds.length === 0 || sharedIds.includes(clientId);
+      if (!sharesThisClient) continue;
+
+      if (trainerId) {
+        if (link.trainerAId === trainerId) {
+          coachIds.add(link.trainerBId);
+        } else if (
+          link.trainerBId === trainerId &&
+          link.mode === 'bidirectional'
+        ) {
+          coachIds.add(link.trainerAId);
+        }
+      } else {
+        coachIds.add(link.trainerAId);
+        coachIds.add(link.trainerBId);
+      }
+    }
+
+    return { success: true, data: Array.from(coachIds) };
+  }
+
+  @Put(':id/share-coaches')
+  @HttpCode(HttpStatus.OK)
+  async shareWithCoaches(
+    @Param('id') clientId: string,
+    @Body() body: { trainerId: string; coachIds: string[] },
+  ) {
+    const { trainerId, coachIds = [] } = body;
+    if (!trainerId) {
+      return { success: false, data: [] };
+    }
+
+    const desiredSet = new Set(
+      (Array.isArray(coachIds) ? coachIds : []).filter(
+        (id) => id && id !== trainerId,
+      ),
+    );
+
+    const existingLinks = await (this.prisma.trainerColleague as any).findMany({
+      where: {
+        OR: [{ trainerAId: trainerId }, { trainerBId: trainerId }],
+      },
+    });
+
+    const handledCoaches = new Set<string>();
+
+    for (const link of existingLinks) {
+      const otherId =
+        link.trainerAId === trainerId ? link.trainerBId : link.trainerAId;
+      handledCoaches.add(otherId);
+
+      const currentShared: string[] = Array.isArray(link.sharedClientIds)
+        ? link.sharedClientIds
+        : [];
+      const shouldShare = desiredSet.has(otherId);
+
+      if (shouldShare) {
+        if (currentShared.length > 0 && !currentShared.includes(clientId)) {
+          await (this.prisma.trainerColleague as any).update({
+            where: { id: link.id },
+            data: { sharedClientIds: [...currentShared, clientId] },
+          });
+        }
+      } else if (currentShared.includes(clientId)) {
+        const nextShared = currentShared.filter((cid) => cid !== clientId);
+        if (nextShared.length === 0 && link.mode === 'unidirectional') {
+          await (this.prisma.trainerColleague as any).delete({
+            where: { id: link.id },
+          });
+        } else {
+          await (this.prisma.trainerColleague as any).update({
+            where: { id: link.id },
+            data: { sharedClientIds: nextShared },
+          });
+        }
+      }
+    }
+
+    // Create new unidirectional links for newly selected coaches
+    for (const targetCoachId of desiredSet) {
+      if (handledCoaches.has(targetCoachId)) continue;
+      await (this.prisma.trainerColleague as any).create({
+        data: {
+          trainerAId: trainerId,
+          trainerBId: targetCoachId,
+          mode: 'unidirectional',
+          sharedClientIds: [clientId],
+        },
+      });
+    }
+
+    return { success: true, data: Array.from(desiredSet) };
   }
 
   @Delete(':id')

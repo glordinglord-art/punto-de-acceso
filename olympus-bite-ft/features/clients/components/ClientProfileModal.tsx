@@ -15,6 +15,7 @@ import {
 } from "@/features/routines/utils/vital-fit-labs-engine";
 import { ClientMealsProgress } from "./ClientMealsProgress";
 import { ClientAiChat } from "./ClientAiChat";
+import { ShareClientCoachesCard } from "./ShareClientCoachesCard";
 import { EvolutionLayersView } from "@/features/routines/components/EvolutionLayersView";
 import { ClientAssessmentsTab } from "@/features/assessments/components/ClientAssessmentsTab";
 import { toast } from "react-hot-toast";
@@ -791,6 +792,12 @@ export function ClientProfileModal({
           {/* PESTAÑA 1: PACTO DE 90 DÍAS (LOS 4 OBJETIVOS + LOS 3 PILARES) */}
           {activeTab === "profile" && (
             <div className="space-y-5">
+              {/* Compartir Atleta con otros Coaches en 1 toque */}
+              <ShareClientCoachesCard
+                clientId={client.id}
+                clientName={client.name}
+              />
+
               {/* Respuestas de la Radiografía si existen */}
               {anamnesis.discoveryAnswers && (
                 <div className="p-3.5 rounded-2xl bg-white/[0.03] border border-white/10 text-xs text-neutral-300 space-y-1">
