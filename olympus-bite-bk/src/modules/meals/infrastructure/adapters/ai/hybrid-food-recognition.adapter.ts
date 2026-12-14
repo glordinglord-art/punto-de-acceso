@@ -1,4 +1,9 @@
-import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
+import {
+  Injectable,
+  Logger,
+  OnModuleInit,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import {
   FoodRecognitionPort,
   FoodAnalysisResult,
@@ -76,10 +81,14 @@ export class HybridFoodRecognitionAdapter
       );
     }
 
+    // Antes se devolvia un resultado vacio (0 kcal) que el atleta podia guardar
+    // sin darse cuenta. Ahora se informa del fallo para que reintente en un toque.
     this.logger.error(
-      '🚨 Ambos proveedores (Gemini y MiMo) fallaron. Usando datos fallback.',
+      '🚨 Ambos proveedores (Gemini y MiMo) fallaron. Se informa al cliente para reintentar.',
     );
-    return this.getFallbackResult();
+    throw new ServiceUnavailableException(
+      'La IA está saturada en este momento. Toca "Reintentar" en unos segundos; tu foto sigue guardada.',
+    );
   }
 
   private getFallbackResult(): FoodAnalysisResult {

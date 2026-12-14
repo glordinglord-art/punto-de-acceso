@@ -9,6 +9,7 @@ import {
   type ExerciseDict,
 } from "../services/exercise-dictionary.service";
 import { findPreciseDictEntry } from "../utils/exercise-matching";
+import { usePersistentRestTimer } from "../hooks/usePersistentRestTimer";
 import { analyzeExerciseProgression } from "../utils/vital-fit-labs-engine";
 import type {
   Exercise,
@@ -44,7 +45,7 @@ export function GuidedSessionView({
 }) {
   const [exerciseIndex, setExerciseIndex] = useState(0);
   const [setIndex, setSetIndex] = useState(0);
-  const [restRemaining, setRestRemaining] = useState(0);
+  const { restRemaining, startRest, skipRest } = usePersistentRestTimer();
   const [sessionStart] = useState(() => Date.now());
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [showSuccess, setShowSuccess] = useState(false);
@@ -197,20 +198,6 @@ export function GuidedSessionView({
     [muscleGroups, userWeightKg, elapsedSeconds],
   );
 
-  useEffect(() => {
-    if (restRemaining <= 0) return;
-    const interval = setInterval(() => {
-      setRestRemaining((prev) => {
-        if (prev <= 1) {
-          clearInterval(interval);
-          return 0;
-        }
-        return prev - 1;
-      });
-    }, 1000);
-    return () => clearInterval(interval);
-  }, [restRemaining]);
-
   const currentInsight = useMemo(() => {
     if (!exercise) return null;
     return analyzeExerciseProgression(exercise, logs, weekNumber);
@@ -264,7 +251,7 @@ export function GuidedSessionView({
     const currentExSets = getSetsData(exercise.id);
     for (let i = sIdx + 1; i < exercise.sets; i += 1) {
       if (!currentExSets.some((s) => s.set === i + 1 && s.completed)) {
-        setRestRemaining(exercise.restSeconds);
+        startRest(exercise.restSeconds);
         setSetIndex(i);
         return;
       }
@@ -281,7 +268,7 @@ export function GuidedSessionView({
     }
 
     const nextEx = exercises[nextExIdx];
-    setRestRemaining(exercise.restSeconds);
+    startRest(exercise.restSeconds);
     setExerciseIndex(nextExIdx);
     setSetIndex(firstPendingSetIndex(nextEx, getSetsData(nextEx.id)));
 
@@ -290,8 +277,8 @@ export function GuidedSessionView({
     }
   };
 
-  const handleRestFinish = () => setRestRemaining(0);
-  const handleRestSkip = () => setRestRemaining(0);
+  const handleRestFinish = () => {};
+  const handleRestSkip = () => skipRest();
 
   if (showSuccess) {
     return (
@@ -394,7 +381,7 @@ export function GuidedSessionView({
   const currentDictEntry = getDictEntry(exercise.name);
 
   const handleSelectSet = (idx: number) => {
-    setRestRemaining(0);
+    skipRest();
     setSetIndex(idx);
   };
 
@@ -414,7 +401,7 @@ export function GuidedSessionView({
 
   const handleSkipSet = skipTarget
     ? () => {
-        setRestRemaining(0);
+        skipRest();
         setExerciseIndex(skipTarget.exerciseIdx);
         setSetIndex(skipTarget.setIdx);
       }
@@ -498,7 +485,7 @@ export function GuidedSessionView({
                   onClick={() => {
                     setExerciseIndex(idx);
                     setSetIndex(firstPendingSetIndex(ex, getSetsData(ex.id)));
-                    setRestRemaining(0);
+                    skipRest();
                   }}
                   className={cn(
                     "shrink-0 rounded-2xl px-3 py-1.5 text-xs font-bold border transition-all flex items-center gap-1.5 cursor-pointer active:scale-95",

@@ -2,8 +2,10 @@
 
 import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { useRouter } from "next/navigation";
+import { toast } from "react-hot-toast";
 import { useAuth } from "@/features/auth/hooks/useAuth";
 import { routinesService } from "@/features/routines/services/routines.service";
+import { hapticMedium, hapticTap } from "@/shared/lib/haptics";
 import { WorkoutReelsView } from "./WorkoutReelsView";
 import { RoutineListView } from "./RoutineListView";
 import { EvolutionLayersView } from "./EvolutionLayersView";
@@ -25,7 +27,7 @@ export function ClientRoutinesView({ initialRoutineId, onBack }: ClientRoutinesV
   const [loading, setLoading] = useState(true);
   const [logsLoading, setLogsLoading] = useState(false);
   const [currentWeek, setCurrentWeek] = useState(1);
-  const [savingLog, setSavingLog] = useState<string | null>(null);
+  const savingLog: string | null = null;
   const [view, setView] = useState<"list" | "session" | "evolution">("list");
   const [sessionDay, setSessionDay] = useState<RoutineDay | null>(null);
   const [weightUnit, setWeightUnit] = useState<"kg" | "lbs">(
@@ -33,6 +35,11 @@ export function ClientRoutinesView({ initialRoutineId, onBack }: ClientRoutinesV
   );
 
   const lastRoutineId = useRef<string | null>(null);
+  const logsRef = useRef<WorkoutLog[]>(logs);
+
+  useEffect(() => {
+    logsRef.current = logs;
+  }, [logs]);
 
   const refreshLogs = useCallback(
     async (currentRoutinesList: Routine[]) => {
@@ -45,6 +52,7 @@ export function ClientRoutinesView({ initialRoutineId, onBack }: ClientRoutinesV
           ),
         );
         const combined = responses.flatMap((res) => res.data ?? []);
+        logsRef.current = combined;
         setLogs(combined);
         return combined;
       } finally {
@@ -137,45 +145,113 @@ export function ClientRoutinesView({ initialRoutineId, onBack }: ClientRoutinesV
       reps: number | null,
     ) => {
       if (!user || !selectedRoutine) return;
-      const key = `${exercise.id}-${setNumber}`;
-      setSavingLog(key);
-      try {
-        const existingLog = logs.find(
-          (l) => l.exerciseId === exercise.id && l.weekNumber === currentWeek,
-        );
-        const prevSets = existingLog?.setsData ?? [];
-        const updatedSets = [
-          ...prevSets.filter((s) => s.set !== setNumber),
-          { set: setNumber, weight, reps, rest: null, completed: true },
-        ].sort((a, b) => a.set - b.set);
+      hapticMedium();
 
-        await routinesService.logWorkout(selectedRoutine.id, user.id, {
+      // 1. Instant Optimistic Update (<16ms UI response, zero waiting for network)
+      const previousLogs = logsRef.current;
+      const existingLog = previousLogs.find(
+        (l) => l.exerciseId === exercise.id && l.weekNumber === currentWeek,
+      );
+      const prevSets = existingLog?.setsData ?? [];
+      const updatedSets = [
+        ...prevSets.filter((s) => s.set !== setNumber),
+        { set: setNumber, weight, reps, rest: null, completed: true },
+      ].sort((a, b) => a.set - b.set);
+
+      const nowIso = new Date().toISOString();
+      const optimisticLog: WorkoutLog = existingLog
+        ? {
+            ...existingLog,
+            weight: weight ?? existingLog.weight,
+            repsDone: reps?.toString() ?? existingLog.repsDone,
+            setsData: updatedSets,
+            completedAt: nowIso,
+          }
+        : {
+            id: `optimistic-${exercise.id}-${currentWeek}`,
+            exerciseId: exercise.id,
+            userId: user.id,
+            weekNumber: currentWeek,
+            weight: weight ?? null,
+            repsDone: reps?.toString() ?? null,
+            observations: null,
+            setsData: updatedSets,
+            duration: null,
+            completedAt: nowIso,
+            createdAt: nowIso,
+          };
+
+      const nextLogs = existingLog
+        ? previousLogs.map((l) =>
+            l.exerciseId === exercise.id && l.weekNumber === currentWeek
+              ? optimisticLog
+              : l,
+          )
+        : [...previousLogs, optimisticLog];
+
+      logsRef.current = nextLogs;
+      setLogs(nextLogs);
+
+      // 2. Background persistence (merges real DB id on success, rolls back only on error)
+      const routineId = selectedRoutine.id;
+      const userId = user.id;
+      const weekAtSave = currentWeek;
+
+      void routinesService
+        .logWorkout(routineId, userId, {
           exerciseId: exercise.id,
-          weekNumber: currentWeek,
+          weekNumber: weekAtSave,
           weight: weight ?? undefined,
           repsDone: reps?.toString(),
           setsData: updatedSets,
+        })
+        .then((res) => {
+          const saved = res?.data;
+          if (!saved?.id) return;
+          setLogs((curr) => {
+            const merged = curr.map((l) =>
+              l.exerciseId === exercise.id && l.weekNumber === weekAtSave
+                ? { ...l, id: saved.id }
+                : l,
+            );
+            logsRef.current = merged;
+            return merged;
+          });
+        })
+        .catch(() => {
+          logsRef.current = previousLogs;
+          setLogs(previousLogs);
+          toast.error("No se pudo sincronizar la serie. Revisa tu conexión.");
         });
-        await refreshLogs(routines);
-      } finally {
-        setSavingLog(null);
-      }
     },
-    [user, selectedRoutine, logs, currentWeek, routines, refreshLogs],
+    [user, selectedRoutine, currentWeek],
   );
 
   const handleRemoveLog = useCallback(
     async (exerciseId: string) => {
       if (!user || !selectedRoutine) return;
-      await routinesService.unlogWorkout(
-        selectedRoutine.id,
-        user.id,
-        exerciseId,
-        currentWeek,
+      hapticTap();
+      const previousLogs = logsRef.current;
+      const nextLogs = previousLogs.filter(
+        (l) => !(l.exerciseId === exerciseId && l.weekNumber === currentWeek),
       );
-      await refreshLogs(routines);
+      logsRef.current = nextLogs;
+      setLogs(nextLogs);
+
+      try {
+        await routinesService.unlogWorkout(
+          selectedRoutine.id,
+          user.id,
+          exerciseId,
+          currentWeek,
+        );
+      } catch {
+        logsRef.current = previousLogs;
+        setLogs(previousLogs);
+        toast.error("No se pudo eliminar el registro");
+      }
     },
-    [user, selectedRoutine, currentWeek, routines, refreshLogs],
+    [user, selectedRoutine, currentWeek],
   );
 
   const handleActivateRoutine = useCallback(

@@ -19,14 +19,26 @@ export class GeminiFoodRecognitionAdapter
   private readonly logger = new Logger(GeminiFoodRecognitionAdapter.name);
   private geminiClients: GoogleGenerativeAI[] = [];
 
-  // Modelos a intentar en orden (por si uno agota cuota)
+  // Modelos a intentar en orden. gemini-2.5-flash va primero: es el que
+  // responde de forma estable en <1s con imagenes; los 3.x preview suelen
+  // devolver 503 por alta demanda y hacian esperar al usuario >80s.
   private static readonly MODELS = [
+    'gemini-2.5-flash',
     'gemini-3.5-flash',
     'gemini-3.6-flash',
     'gemini-3.5-flash-lite',
-    'gemini-2.5-flash',
     'gemini-2.5-flash-lite',
   ];
+
+  /** Tope por intento: si un modelo no responde en este tiempo se pasa al siguiente. */
+  private static readonly ATTEMPT_TIMEOUT_MS = 12_000;
+  /** Presupuesto total del analisis: el usuario nunca espera mas que esto. */
+  private static readonly TOTAL_BUDGET_MS = 40_000;
+  /** Cuanto se deja descansar un modelo+clave que fallo por saturacion. */
+  private static readonly COOLDOWN_MS = 90_000;
+
+  /** modelo|indice de clave -> instante hasta el que no se reintenta. */
+  private readonly cooldowns = new Map<string, number>();
 
   onModuleInit() {
     const clean = (v?: string) => (v ?? '').trim().replace(/^["']|["']$/g, '');
@@ -131,14 +143,42 @@ INSTRUCCIONES PARA goalRating:
 
 Sé lo más preciso posible con los valores nutricionales. Si no puedes identificar la comida con certeza, estima los valores lo mejor que puedas y pon un confidence bajo. Los nombres de los alimentos deben estar en español.`;
 
-    // Intentar con cada modelo y llave disponible
+    // Intentar con cada modelo y llave disponible, con tope de tiempo por
+    // intento y memoria de los modelos saturados para no repetir esperas.
+    const startedAt = Date.now();
     for (const modelName of GeminiFoodRecognitionAdapter.MODELS) {
-      for (const client of this.geminiClients) {
-        try {
-          const model = client.getGenerativeModel({ model: modelName });
-          this.logger.log(`Intentando análisis con ${modelName}...`);
+      for (let keyIdx = 0; keyIdx < this.geminiClients.length; keyIdx += 1) {
+        const elapsed = Date.now() - startedAt;
+        if (elapsed >= GeminiFoodRecognitionAdapter.TOTAL_BUDGET_MS) {
+          this.logger.warn('Presupuesto de tiempo agotado en analisis de comida');
+          return this.getFallbackResult();
+        }
 
-          const result = await model.generateContent([prompt, ...imageParts]);
+        const cooldownKey = `${modelName}|${keyIdx}`;
+        const blockedUntil = this.cooldowns.get(cooldownKey) ?? 0;
+        if (blockedUntil > Date.now()) continue;
+
+        const client = this.geminiClients[keyIdx];
+        const remainingBudget =
+          GeminiFoodRecognitionAdapter.TOTAL_BUDGET_MS - elapsed;
+        const timeoutMs = Math.min(
+          GeminiFoodRecognitionAdapter.ATTEMPT_TIMEOUT_MS,
+          remainingBudget,
+        );
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+        try {
+          const model = client.getGenerativeModel({
+            model: modelName,
+            generationConfig: { responseMimeType: 'application/json' },
+          });
+          this.logger.log(`Intentando análisis con ${modelName} (clave ${keyIdx + 1})...`);
+
+          const result = await model.generateContent(
+            [prompt, ...imageParts],
+            { signal: controller.signal },
+          );
           const text = result.response.text();
 
           // Extraer JSON de la respuesta
@@ -188,9 +228,15 @@ Sé lo más preciso posible con los valores nutricionales. Si no puedes identifi
             goalRating: parsedRating,
           };
         } catch (error) {
-          this.logger.warn(
-            `⚠️ ${modelName} falló: ${error instanceof Error ? error.message.slice(0, 120) : error}`,
+          this.cooldowns.set(
+            cooldownKey,
+            Date.now() + GeminiFoodRecognitionAdapter.COOLDOWN_MS,
           );
+          this.logger.warn(
+            `⚠️ ${modelName} (clave ${keyIdx + 1}) falló o tardó demasiado: ${error instanceof Error ? error.message.slice(0, 120) : error}`,
+          );
+        } finally {
+          clearTimeout(timer);
         }
       }
     }

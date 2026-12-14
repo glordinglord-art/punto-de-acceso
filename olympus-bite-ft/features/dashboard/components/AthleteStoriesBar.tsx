@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useMemo, useRef } from "react";
+import { useState, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
 import { AnimatePresence, motion } from "framer-motion";
@@ -11,6 +11,7 @@ import {
   Moon,
   Trophy,
   Sparkles,
+  Flame,
   Play,
   Pause,
   Plus,
@@ -22,7 +23,9 @@ import {
 } from "lucide-react";
 import type { User } from "@/shared/types/common.types";
 import type { Routine } from "@/features/routines/types/routines.types";
+import { toast } from "react-hot-toast";
 import { cn, getLocalDateString } from "@/shared/lib/utils";
+import { hapticTap, hapticSuccess } from "@/shared/lib/haptics";
 
 interface AthleteStoriesBarProps {
   user: Partial<User> | null;
@@ -36,13 +39,19 @@ interface AthleteStoriesBarProps {
   waterGlasses: number;
   targetWaterLiters: number;
   onAddWaterGlass: () => void;
+  onQuickCheckSleep?: () => void;
   onOpenScanner: () => void;
 }
 
 interface WeeklyReportRecord {
+  id?: string;
   weekNumber?: number;
+  publishedAt?: string;
+  trainerName?: string;
+  summary?: string;
   nextWeekFocus?: string;
   trainerNotes?: string;
+  wins?: string[];
   trainingScore?: number;
   nutritionScore?: number;
   recoveryScore?: number;
@@ -100,6 +109,25 @@ interface StoryItem {
 
 const STORY_DURATION_MS = 18000; // 18 calm seconds per story (plus instant Pause button)
 
+function subscribeCoachStorage(onStoreChange: () => void) {
+  if (typeof window === "undefined") return () => {};
+  window.addEventListener("vitalfit:coach-letter-updated", onStoreChange);
+  window.addEventListener("storage", onStoreChange);
+  return () => {
+    window.removeEventListener("vitalfit:coach-letter-updated", onStoreChange);
+    window.removeEventListener("storage", onStoreChange);
+  };
+}
+
+function readLocalStorageSafe(key: string | null): string | null {
+  if (!key || typeof window === "undefined") return null;
+  try {
+    return window.localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
 export function AthleteStoriesBar({
   user,
   activeRoutine,
@@ -112,6 +140,7 @@ export function AthleteStoriesBar({
   waterGlasses,
   targetWaterLiters,
   onAddWaterGlass,
+  onQuickCheckSleep,
   onOpenScanner,
 }: AthleteStoriesBarProps) {
   const router = useRouter();
@@ -146,6 +175,43 @@ export function AthleteStoriesBar({
     : [];
   const latestReport =
     weeklyReports.length > 0 ? weeklyReports[weeklyReports.length - 1] : null;
+
+  const latestReportKey = latestReport
+    ? String(latestReport.id || `w-${latestReport.weekNumber ?? weeklyReports.length}`)
+    : "pact-base";
+  const seenStorageKey = user?.id ? `vitalfit_seen_report_${user.id}` : null;
+  const commitStorageKey = user?.id ? `vitalfit_commit_report_${user.id}` : null;
+
+  const persistedSeenKey = useSyncExternalStore(
+    subscribeCoachStorage,
+    () => readLocalStorageSafe(seenStorageKey),
+    () => null,
+  );
+  const persistedCommittedKey = useSyncExternalStore(
+    subscribeCoachStorage,
+    () => readLocalStorageSafe(commitStorageKey),
+    () => null,
+  );
+
+  const hasSeenCoachLetter =
+    Boolean(seenIds.coach) || persistedSeenKey === latestReportKey;
+  const hasUnreadWeeklyLetter = Boolean(latestReport && !hasSeenCoachLetter);
+  const isMissionCommitted = persistedCommittedKey === latestReportKey;
+
+  const handleCommitMission = () => {
+    hapticSuccess();
+    if (commitStorageKey && typeof window !== "undefined") {
+      try {
+        window.localStorage.setItem(commitStorageKey, latestReportKey);
+        window.dispatchEvent(new CustomEvent("vitalfit:coach-letter-updated"));
+      } catch {
+        // Ignore storage quota errors
+      }
+    }
+    toast.success("¡Misión aceptada! Vamos con todo esta semana 🔥", {
+      duration: 2200,
+    });
+  };
 
   const sleepLogs: SleepLogRecord[] = Array.isArray(anamnesis.sleepLogs)
     ? anamnesis.sleepLogs
@@ -189,11 +255,17 @@ export function AthleteStoriesBar({
       id: "coach",
       label: "Tu Coach",
       shortLabel: "Coach",
-      badge: latestReport ? `Sem ${latestReport.weekNumber}` : "Misión",
+      badge: hasUnreadWeeklyLetter
+        ? "✨ Nueva"
+        : isMissionCommitted
+          ? "🔥 Activa"
+          : latestReport
+            ? `Sem ${latestReport.weekNumber}`
+            : "Misión",
       ringGradient:
         "from-cyan-400 via-sky-400 to-emerald-400 shadow-[0_0_18px_rgba(0,240,255,0.35)]",
-      isCompleted: Boolean(seenIds.coach),
-      hasNewPulse: !seenIds.coach,
+      isCompleted: hasSeenCoachLetter && isMissionCommitted,
+      hasNewPulse: hasUnreadWeeklyLetter || !hasSeenCoachLetter,
       icon: <Sparkles className="w-6 h-6 text-cyan-300" />,
       smallIcon: <Sparkles className="w-4 h-4 text-cyan-300" />,
     },
@@ -249,9 +321,18 @@ export function AthleteStoriesBar({
   ];
 
   const openStory = (idx: number, pauseImmediately = false) => {
+    hapticTap();
     const id = stories[idx]?.id;
     if (id) {
       setSeenIds((prev) => ({ ...prev, [id]: true }));
+      if (id === "coach" && seenStorageKey && typeof window !== "undefined") {
+        try {
+          window.localStorage.setItem(seenStorageKey, latestReportKey);
+          window.dispatchEvent(new CustomEvent("vitalfit:coach-letter-updated"));
+        } catch {
+          // Ignore storage quota errors
+        }
+      }
     }
     setElapsedMs(0);
     if (pauseImmediately) {
@@ -510,25 +591,66 @@ export function AthleteStoriesBar({
                         <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-cyan-400/15 border border-cyan-400/30 text-cyan-300 text-[11px] font-black uppercase tracking-widest">
                           <Sparkles className="w-3.5 h-3.5" />
                           {latestReport
-                            ? `Carta del Coach · Semana ${latestReport.weekNumber}`
-                            : "Estrategia Clínica · Bloque 90 Días"}
+                            ? `Carta de ${latestReport.trainerName || "tu Coach"} · Semana ${latestReport.weekNumber}`
+                            : "Estrategia de tu Coach · Bloque 90 Días"}
                         </span>
 
                         <h2 className="font-display font-black text-2xl sm:text-3xl uppercase tracking-tight text-white leading-snug">
                           {latestReport
                             ? latestReport.nextWeekFocus ||
-                              "Foco en Consistencia y Sobrecarga"
+                              "Tu Foco para Esta Semana"
                             : bio.title
                               ? `${bio.title} · Día ${dayNumber} de 90`
                               : `¡Vamos con todo, ${user?.name?.split(" ")[0] || "Atleta"}!`}
                         </h2>
 
+                        {/* Victorias de la Semana curadas por el Entrenador */}
+                        {Array.isArray(latestReport?.wins) &&
+                          latestReport.wins.length > 0 && (
+                            <div className="rounded-3xl bg-emerald-500/10 border border-emerald-400/30 p-4 space-y-2.5">
+                              <span className="text-[10px] font-black uppercase tracking-widest text-emerald-300 flex items-center gap-1.5">
+                                <Trophy className="w-3.5 h-3.5 text-amber-300" />
+                                Lo que ganaste esta semana
+                              </span>
+                              <div className="space-y-2">
+                                {latestReport.wins.map((win, idx) => (
+                                  <div
+                                    key={idx}
+                                    className="flex items-start gap-2.5 text-sm text-white font-medium leading-snug"
+                                  >
+                                    <span className="w-5 h-5 rounded-full bg-emerald-400/20 text-emerald-300 flex items-center justify-center text-xs font-black shrink-0 mt-0.5">
+                                      ✓
+                                    </span>
+                                    <span>{win}</span>
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+
                         <div className="rounded-3xl bg-white/[0.05] border border-white/12 p-5 space-y-4">
+                          {latestReport?.summary &&
+                            latestReport.summary !== latestReport.trainerNotes && (
+                              <p className="text-[15px] font-semibold text-white leading-relaxed">
+                                {latestReport.summary}
+                              </p>
+                            )}
+
                           <p className="text-[15px] text-neutral-100 leading-relaxed">
                             {latestReport?.trainerNotes ||
+                              latestReport?.summary ||
                               pact?.pillars?.nutrition?.nutritionWhy ||
-                              "Cada serie efectiva, cada litro de agua y dormir a tu misma hora construyen el físico y el rendimiento que pactamos para tus 90 días."}
+                              "Cada serie efectiva, cada litro de agua y dormir a tu misma hora construyen el físico y la energía que acordamos para tus 90 días."}
                           </p>
+
+                          <div className="flex items-center justify-between pt-1 text-xs text-cyan-300/90 font-semibold">
+                            <span>
+                              — {latestReport?.trainerName || "Tu Entrenador · Vital Fit Labs"}
+                            </span>
+                            <span className="font-mono text-[11px] text-neutral-400">
+                              Día {dayNumber}/90
+                            </span>
+                          </div>
 
                           {latestReport && (
                             <div className="grid grid-cols-3 gap-2.5 pt-3 border-t border-white/10 text-center">
@@ -559,6 +681,30 @@ export function AthleteStoriesBar({
                             </div>
                           )}
                         </div>
+
+                        {/* 1-Tap Emotional Commitment Button */}
+                        <button
+                          type="button"
+                          onClick={handleCommitMission}
+                          className={cn(
+                            "w-full py-3.5 px-4 rounded-2xl border font-display font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 transition active:scale-[0.98] cursor-pointer",
+                            isMissionCommitted
+                              ? "bg-emerald-500/18 border-emerald-400/45 text-emerald-300"
+                              : "bg-gradient-to-r from-amber-400 via-orange-400 to-amber-300 border-amber-300 text-slate-950 shadow-[0_0_24px_rgba(251,191,36,0.35)]",
+                          )}
+                        >
+                          {isMissionCommitted ? (
+                            <>
+                              <Check className="w-4 h-4 stroke-[2.8]" />
+                              <span>Misión aceptada · ¡Vamos con todo!</span>
+                            </>
+                          ) : (
+                            <>
+                              <Flame className="w-4 h-4 fill-slate-950" />
+                              <span>¡Acepto la misión de esta semana, Coach!</span>
+                            </>
+                          )}
+                        </button>
                       </div>
                     )}
 
@@ -832,23 +978,56 @@ export function AthleteStoriesBar({
                       </div>
                     )}
 
-                    {activeStory.id === "sleep" && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setActiveIndex(null);
-                          window.dispatchEvent(
-                            new CustomEvent("open-social-create", {
-                              detail: { view: "biometrics" },
-                            }),
-                          );
-                        }}
-                        className="w-full h-12 rounded-2xl bg-indigo-400 hover:bg-indigo-300 text-slate-950 font-display font-black text-sm uppercase tracking-wider flex items-center justify-center gap-2 transition cursor-pointer active:scale-95"
-                      >
-                        <Moon className="w-4 h-4" />
-                        <span>Registrar Mi Sueño de Anoche</span>
-                      </button>
-                    )}
+                    {activeStory.id === "sleep" &&
+                      (!todaySleep && onQuickCheckSleep ? (
+                        <div className="grid grid-cols-2 gap-2.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onQuickCheckSleep();
+                            }}
+                            className="h-12 rounded-2xl bg-indigo-400 hover:bg-indigo-300 text-slate-950 font-display font-black text-xs uppercase tracking-wider flex items-center justify-center gap-1.5 transition cursor-pointer active:scale-95"
+                          >
+                            <Check className="w-4 h-4 stroke-[2.8]" />
+                            <span>Cumplí mi horario</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setActiveIndex(null);
+                              window.dispatchEvent(
+                                new CustomEvent("open-social-create", {
+                                  detail: { view: "biometrics" },
+                                }),
+                              );
+                            }}
+                            className="h-12 rounded-2xl bg-white/10 hover:bg-white/15 text-white font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-1.5 transition cursor-pointer active:scale-95"
+                          >
+                            <Moon className="w-4 h-4 text-indigo-300" />
+                            <span>Cambiar hora</span>
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setActiveIndex(null);
+                            window.dispatchEvent(
+                              new CustomEvent("open-social-create", {
+                                detail: { view: "biometrics" },
+                              }),
+                            );
+                          }}
+                          className="w-full h-12 rounded-2xl bg-indigo-400 hover:bg-indigo-300 text-slate-950 font-display font-black text-sm uppercase tracking-wider flex items-center justify-center gap-2 transition cursor-pointer active:scale-95"
+                        >
+                          <Moon className="w-4 h-4" />
+                          <span>
+                            {todaySleep
+                              ? "Editar Hora de Sueño de Hoy"
+                              : "Registrar Mi Sueño de Anoche"}
+                          </span>
+                        </button>
+                      ))}
 
                     {activeStory.id === "pact90" && (
                       <div className="grid grid-cols-2 gap-2.5">

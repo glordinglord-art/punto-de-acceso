@@ -1,12 +1,16 @@
 'use client';
 
-import { useEffect, useState, useCallback, useMemo } from 'react';
+import { useEffect, useState, useCallback, useMemo, useRef, useSyncExternalStore } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
   ChevronDown,
   ChevronRight,
   Dumbbell,
+  Droplets,
+  Moon,
+  Check,
+  Sparkles,
   Play,
   Eye,
   Shield,
@@ -14,12 +18,14 @@ import {
   LogOut,
 } from 'lucide-react';
 import { useAuth } from '@/features/auth/hooks/useAuth';
+import { clientsService } from '@/features/clients/services/clients.service';
 import { dashboardService } from '@/features/dashboard/services/dashboard.service';
 import { routinesService } from '@/features/routines/services/routines.service';
 import { mealsService } from '@/features/meals/services/meals.service';
 import { FoodScanner } from '@/features/meals/components/FoodScanner';
 import { Modal } from '@/shared/components/ui/Modal';
 import { cn, getLocalDateString, localDateToRange } from '@/shared/lib/utils';
+import { hapticTap, hapticMedium, hapticSuccess } from '@/shared/lib/haptics';
 import { calculateNutritionTargets } from '@/features/meals/utils/nutrition-calculator';
 import { toast } from 'react-hot-toast';
 
@@ -34,8 +40,27 @@ import type { Routine, WorkoutLog } from '@/features/routines/types/routines.typ
 import type { Meal } from '@/features/meals/types/meals.types';
 import type { ClientDashboard } from '@/features/dashboard/types/dashboard.types';
 
+function subscribeCoachStorage(onStoreChange: () => void) {
+  if (typeof window === 'undefined') return () => {};
+  window.addEventListener('vitalfit:coach-letter-updated', onStoreChange);
+  window.addEventListener('storage', onStoreChange);
+  return () => {
+    window.removeEventListener('vitalfit:coach-letter-updated', onStoreChange);
+    window.removeEventListener('storage', onStoreChange);
+  };
+}
+
+function readLocalStorageSafe(key: string | null): string | null {
+  if (!key || typeof window === 'undefined') return null;
+  try {
+    return window.localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
 export function ClientDashboardView() {
-  const { user, activeMode, setActiveMode, availableModes, logout } = useAuth();
+  const { user, updateUser, activeMode, setActiveMode, availableModes, logout } = useAuth();
   const router = useRouter();
 
   const todayStr = getLocalDateString();
@@ -47,7 +72,8 @@ export function ClientDashboardView() {
   const [workoutLogs, setWorkoutLogs] = useState<WorkoutLog[]>([]);
 
   const [waterGlasses, setWaterGlasses] = useState(0);
-  const [updatingWater, setUpdatingWater] = useState(false);
+  const waterGlassesRef = useRef<number>(0);
+  const waterSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [isDayFinished, setIsDayFinished] = useState(false);
 
   const [showCarnetModal, setShowCarnetModal] = useState(false);
@@ -79,7 +105,9 @@ export function ClientDashboardView() {
 
       if (dashRes?.data) {
         setData(dashRes.data);
-        setWaterGlasses(dashRes.data.waterGlasses || 0);
+        const initialGlasses = dashRes.data.waterGlasses || 0;
+        waterGlassesRef.current = initialGlasses;
+        setWaterGlasses(initialGlasses);
       }
 
       const list = routRes?.data || [];
@@ -110,11 +138,17 @@ export function ClientDashboardView() {
   }, [user, selectedDate]);
 
   useEffect(() => {
-    loadDashboard();
+    const id = setTimeout(() => {
+      void loadDashboard();
+    }, 0);
+    return () => clearTimeout(id);
   }, [loadDashboard]);
 
   useEffect(() => {
-    loadMeals();
+    const id = setTimeout(() => {
+      void loadMeals();
+    }, 0);
+    return () => clearTimeout(id);
   }, [loadMeals]);
 
   useEffect(() => {
@@ -158,17 +192,60 @@ export function ClientDashboardView() {
                   waterLitersTarget?: number;
                   nutritionWhy?: string;
                 };
+                recovery?: {
+                  targetBedtime?: string;
+                  targetWakeTime?: string;
+                };
               };
             };
-            weeklyReports?: Array<{ weekNumber?: number; nextWeekFocus?: string }>;
+            sleepLogs?: Array<{
+              date?: string;
+              bedtime?: string;
+              wakeTime?: string;
+              hoursSlept?: number;
+              withinOneHourWindow?: boolean;
+            }>;
+            weeklyReports?: Array<{
+              id?: string;
+              weekNumber?: number;
+              trainerName?: string;
+              summary?: string;
+              trainerNotes?: string;
+              wins?: string[];
+              nextWeekFocus?: string;
+            }>;
           })
         : {};
     const nut = anam.heroPact?.pillars?.nutrition;
+    const rec = anam.heroPact?.pillars?.recovery;
     const bio = anam.heroPact?.objectives?.biometric;
+    const sleepLogs = Array.isArray(anam.sleepLogs) ? anam.sleepLogs : [];
     const reports = Array.isArray(anam.weeklyReports) ? anam.weeklyReports : [];
     const latestReport = reports.length > 0 ? reports[reports.length - 1] : null;
-    return { nut, bio, latestReport };
+    const latestReportKey = latestReport
+      ? String(latestReport.id || `w-${latestReport.weekNumber ?? reports.length}`)
+      : 'pact-base';
+    return { nut, rec, bio, sleepLogs, latestReport, latestReportKey };
   }, [user]);
+
+  const seenStorageKey = user?.id ? `vitalfit_seen_report_${user.id}` : null;
+  const commitStorageKey = user?.id ? `vitalfit_commit_report_${user.id}` : null;
+  const persistedSeenKey = useSyncExternalStore(
+    subscribeCoachStorage,
+    () => readLocalStorageSafe(seenStorageKey),
+    () => null,
+  );
+  const persistedCommittedKey = useSyncExternalStore(
+    subscribeCoachStorage,
+    () => readLocalStorageSafe(commitStorageKey),
+    () => null,
+  );
+  const hasUnreadWeeklyLetter = Boolean(
+    pactMeta.latestReport && persistedSeenKey !== pactMeta.latestReportKey,
+  );
+  const isMissionCommitted =
+    Boolean(pactMeta.latestReport) &&
+    persistedCommittedKey === pactMeta.latestReportKey;
 
   const targets = useMemo(() => {
     const base = calculateNutritionTargets(user);
@@ -219,21 +296,95 @@ export function ClientDashboardView() {
     return { breakfast, lunch, dinner, snack };
   }, [meals]);
 
-  const handleWaterDelta = async (delta: number) => {
-    if (!user || updatingWater) return;
-    const next = Math.max(0, Math.min(24, waterGlasses + delta));
+  const handleWaterDelta = (delta: number) => {
+    if (!user) return;
+    hapticTap();
+    const prev = waterGlassesRef.current;
+    const next = Math.max(0, Math.min(24, prev + delta));
+    if (next === prev) return;
+    waterGlassesRef.current = next;
     setWaterGlasses(next);
-    setUpdatingWater(true);
-    try {
-      await dashboardService.updateWater(user.id, selectedDate, next);
-    } catch {
-      toast.error('No se pudo actualizar el agua');
-    } finally {
-      setUpdatingWater(false);
+
+    if (waterSyncTimerRef.current) {
+      clearTimeout(waterSyncTimerRef.current);
     }
+    const userId = user.id;
+    const targetDate = selectedDate;
+    waterSyncTimerRef.current = setTimeout(() => {
+      void dashboardService
+        .updateWater(userId, targetDate, waterGlassesRef.current)
+        .catch(() => {
+          toast.error('No se pudo actualizar el agua');
+        });
+    }, 260);
   };
 
+  const handleQuickCheckSleep = useCallback(() => {
+    if (!user) return;
+    hapticMedium();
+    const bedtime = pactMeta.rec?.targetBedtime || '22:30';
+    const wakeTime = pactMeta.rec?.targetWakeTime || '06:00';
+    const [bh, bm] = bedtime.split(':').map(Number);
+    const [wh, wm] = wakeTime.split(':').map(Number);
+    const bMin = (bh || 0) * 60 + (bm || 0);
+    const wMin = (wh || 0) * 60 + (wm || 0);
+    const diff = wMin >= bMin ? wMin - bMin : 1440 - bMin + wMin;
+    const hoursSlept = Number((diff / 60).toFixed(1));
+
+    const prevAnamnesis =
+      user.anamnesisData && typeof user.anamnesisData === 'object'
+        ? (user.anamnesisData as Record<string, unknown>)
+        : {};
+    const prevSleepLogs = Array.isArray(prevAnamnesis.sleepLogs)
+      ? (prevAnamnesis.sleepLogs as Array<{ date?: string }>)
+      : [];
+
+    const optimisticEntry = {
+      id: `sl-opt-${Date.now()}`,
+      date: todayStr,
+      bedtime,
+      wakeTime,
+      hoursSlept,
+      withinOneHourWindow: true,
+      meetsHoursTarget: hoursSlept >= 7 && hoursSlept <= 9,
+      quality: 'good',
+      createdAt: new Date().toISOString(),
+    };
+
+    const nextAnamnesis = {
+      ...prevAnamnesis,
+      sleepLogs: [
+        ...prevSleepLogs.filter((s) => s.date !== todayStr),
+        optimisticEntry,
+      ],
+    };
+
+    // Instant <16ms optimistic UI update
+    updateUser({ anamnesisData: nextAnamnesis });
+    toast.success(`🌙 Horario de sueño cumplido (${hoursSlept} h)`, {
+      duration: 1800,
+    });
+
+    void clientsService
+      .logSleepRegularity(user.id, {
+        date: todayStr,
+        bedtime,
+        wakeTime,
+        hoursSlept,
+      })
+      .then((res) => {
+        if (res?.data?.user) {
+          updateUser(res.data.user);
+        }
+      })
+      .catch(() => {
+        updateUser({ anamnesisData: prevAnamnesis });
+        toast.error('No se pudo sincronizar el sueño');
+      });
+  }, [user, pactMeta.rec?.targetBedtime, pactMeta.rec?.targetWakeTime, todayStr, updateUser]);
+
   const handleFinishDay = () => {
+    hapticSuccess();
     setIsDayFinished((prev) => !prev);
     if (!isDayFinished) {
       toast.success('¡Día completado! Racha sumada 🔥', {
@@ -349,6 +500,68 @@ export function ClientDashboardView() {
       topExName,
     };
   }, [activeRoutine, workoutLogs]);
+
+  // Live Daily 3-Pillars Progress + Weekly Streak with Forgiveness
+  const dailyVictory = useMemo(() => {
+    const setsLoggedOnSelectedDate = workoutLogs.reduce((sum, l) => {
+      const logDate = (l.completedAt || l.createdAt || '').slice(0, 10);
+      if (logDate !== selectedDate) return sum;
+      const done =
+        l.setsData?.filter((s) => s.completed || s.weight || s.reps).length || 1;
+      return sum + done;
+    }, 0);
+    const workoutDone =
+      setsLoggedOnSelectedDate > 0 ||
+      (selectedDate === todayStr && realGymSummary.completedSets > 0 && isDayFinished);
+
+    const currentWaterLiters = Number(((waterGlasses * 250) / 1000).toFixed(2));
+    const waterRatio = Math.min(1, currentWaterLiters / Math.max(1, targetWaterLiters));
+    const proteinRatio = Math.min(
+      1,
+      consumedNutrition.protein / Math.max(1, targets.protein),
+    );
+    const nutritionPct = Math.round((waterRatio * 0.5 + proteinRatio * 0.5) * 100);
+    const nutritionDone = waterRatio >= 0.8 && proteinRatio >= 0.75;
+
+    const sleepEntry =
+      pactMeta.sleepLogs.find((s) => s.date === selectedDate) || null;
+    const sleepDone = Boolean(sleepEntry);
+
+    const weekDateSet = new Set(weekDays.map((w) => w.dateStr));
+    const uniqueSleepDays = new Set<string>();
+    pactMeta.sleepLogs.forEach((s) => {
+      if (s.date && weekDateSet.has(s.date)) {
+        uniqueSleepDays.add(s.date);
+      }
+    });
+    const sleepDaysWeek = uniqueSleepDays.size;
+
+    const completedCount =
+      (workoutDone ? 1 : 0) + (nutritionDone ? 1 : 0) + (sleepDone ? 1 : 0);
+
+    return {
+      workoutDone,
+      setsLoggedOnSelectedDate,
+      nutritionPct,
+      nutritionDone,
+      currentWaterLiters,
+      sleepDone,
+      sleepDaysWeek,
+      completedCount,
+    };
+  }, [
+    workoutLogs,
+    selectedDate,
+    todayStr,
+    realGymSummary.completedSets,
+    isDayFinished,
+    waterGlasses,
+    targetWaterLiters,
+    consumedNutrition.protein,
+    targets.protein,
+    pactMeta.sleepLogs,
+    weekDays,
+  ]);
 
   const modeLabels: Record<string, { label: string; short: string; emoji: string }> = {
     client: { label: 'Modo Atleta', short: 'Atleta', emoji: '⚡' },
@@ -533,6 +746,7 @@ export function ClientDashboardView() {
           waterGlasses={waterGlasses}
           targetWaterLiters={targetWaterLiters}
           onAddWaterGlass={() => handleWaterDelta(1)}
+          onQuickCheckSleep={handleQuickCheckSleep}
           onOpenScanner={() =>
             window.dispatchEvent(
               new CustomEvent('open-social-create', { detail: { view: 'meal' } }),
@@ -540,42 +754,72 @@ export function ClientDashboardView() {
           }
         />
 
-        {/* ── PROACTIVE COACH STRATEGY CAPSULE (OPENS PAUSED FOR CALM READING) ── */}
+        {/* ── PROACTIVE COACH STRATEGY & WEEKLY LETTER CAPSULE ── */}
         {(pactMeta.latestReport?.nextWeekFocus ||
+          pactMeta.latestReport?.summary ||
           pactMeta.nut?.nutritionWhy ||
           pactMeta.bio?.title) && (
           <button
             type="button"
-            onClick={() =>
+            onClick={() => {
+              hapticTap();
               window.dispatchEvent(
                 new CustomEvent('open-athlete-story', {
                   detail: { id: 'coach', paused: true },
                 }),
-              )
-            }
-            className="w-full rounded-2xl bg-gradient-to-r from-cyan-500/12 via-[#121622] to-[#10131c] border border-cyan-400/25 px-4 py-3 flex items-center justify-between gap-3 text-left transition active:scale-[0.99] cursor-pointer"
+              );
+            }}
+            className={cn(
+              'w-full rounded-2xl px-4 py-3 flex items-center justify-between gap-3 text-left transition active:scale-[0.99] cursor-pointer border',
+              hasUnreadWeeklyLetter
+                ? 'bg-gradient-to-r from-amber-400/18 via-cyan-500/14 to-[#10131c] border-amber-400/45 shadow-[0_0_24px_rgba(251,191,36,0.18)]'
+                : 'bg-gradient-to-r from-cyan-500/12 via-[#121622] to-[#10131c] border-cyan-400/25',
+            )}
           >
             <div className="min-w-0">
               <div className="flex items-center gap-2">
-                <span className="w-2 h-2 rounded-full bg-cyan-400 animate-pulse shrink-0" />
-                <span className="text-[10px] font-mono font-black uppercase tracking-widest text-cyan-300 truncate">
-                  {pactMeta.bio?.title ||
-                    (pactMeta.bio?.mode === 'surplus'
-                      ? 'Fase Activa · Superávit Limpio'
-                      : pactMeta.bio?.mode === 'deficit'
-                        ? 'Fase Activa · Definición'
-                        : 'Estrategia de tu Coach')}
-                  {' · '}
-                  {targets.calories.toLocaleString('es')} kcal · {targetWaterLiters}L
+                {hasUnreadWeeklyLetter ? (
+                  <Sparkles className="w-3.5 h-3.5 text-amber-300 animate-pulse shrink-0" />
+                ) : (
+                  <span className="w-2 h-2 rounded-full bg-cyan-400 animate-pulse shrink-0" />
+                )}
+                <span
+                  className={cn(
+                    'text-[10px] font-mono font-black uppercase tracking-widest truncate',
+                    hasUnreadWeeklyLetter ? 'text-amber-300' : 'text-cyan-300',
+                  )}
+                >
+                  {hasUnreadWeeklyLetter
+                    ? `✨ Nueva Carta de ${pactMeta.latestReport?.trainerName || 'tu Coach'} · Semana ${pactMeta.latestReport?.weekNumber}`
+                    : isMissionCommitted
+                      ? `🔥 Misión Semana ${pactMeta.latestReport?.weekNumber} Activa · ${pactMeta.latestReport?.trainerName || 'Tu Coach'}`
+                      : pactMeta.bio?.title ||
+                        (pactMeta.bio?.mode === 'surplus'
+                          ? 'Fase Activa · Superávit Limpio'
+                          : pactMeta.bio?.mode === 'deficit'
+                            ? 'Fase Activa · Definición'
+                            : 'Estrategia de tu Coach')}
+                  {!hasUnreadWeeklyLetter &&
+                    ` · ${targets.calories.toLocaleString('es')} kcal · ${targetWaterLiters}L`}
                 </span>
               </div>
-              <p className="text-xs text-neutral-300 truncate mt-0.5">
-                {pactMeta.latestReport?.nextWeekFocus ||
-                  pactMeta.nut?.nutritionWhy ||
-                  'Toca para leer con calma la nota completa de tu Coach'}
+              <p className="text-xs text-neutral-200 truncate mt-0.5">
+                {Array.isArray(pactMeta.latestReport?.wins) &&
+                pactMeta.latestReport.wins.length > 0 &&
+                hasUnreadWeeklyLetter
+                  ? `🏆 ${pactMeta.latestReport.wins[0]}`
+                  : pactMeta.latestReport?.nextWeekFocus ||
+                    pactMeta.latestReport?.summary ||
+                    pactMeta.nut?.nutritionWhy ||
+                    'Toca para leer con calma la nota completa de tu Coach'}
               </p>
             </div>
-            <ChevronRight className="w-4 h-4 text-cyan-300 shrink-0" />
+            <ChevronRight
+              className={cn(
+                'w-4 h-4 shrink-0',
+                hasUnreadWeeklyLetter ? 'text-amber-300' : 'text-cyan-300',
+              )}
+            />
           </button>
         )}
 
@@ -625,6 +869,155 @@ export function ClientDashboardView() {
               </div>
             </button>
           ))}
+        </div>
+
+        {/* ═════════════════════════════════════════════════════════
+            2.5 TU VICTORIA DE HOY · 3 PILARES + RACHA SEMANAL CON PERDÓN
+           ═════════════════════════════════════════════════════════ */}
+        <div
+          className={cn(
+            'w-full rounded-[24px] p-3.5 sm:p-4 border transition-all space-y-2.5',
+            dailyVictory.completedCount === 3
+              ? 'bg-gradient-to-r from-emerald-500/15 via-[#121620] to-cyan-500/12 border-emerald-400/40 shadow-[0_0_25px_rgba(16,185,129,0.18)]'
+              : 'bg-[#12141a] border-white/[0.08]',
+          )}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="text-sm leading-none">
+                {dailyVictory.completedCount === 3 ? '🏆' : '⚡'}
+              </span>
+              <span className="text-xs font-display font-black uppercase tracking-wider text-white truncate">
+                {dailyVictory.completedCount === 3
+                  ? '¡Día Redondo! Tus 3 pilares cumplidos'
+                  : `Tu Victoria de Hoy · ${dailyVictory.completedCount}/3 pilares`}
+              </span>
+            </div>
+
+            <span
+              className={cn(
+                'px-2.5 py-0.5 rounded-full text-[10px] font-mono font-black shrink-0 border',
+                dailyVictory.sleepDaysWeek >= 5
+                  ? 'bg-emerald-400/15 text-emerald-300 border-emerald-400/30'
+                  : 'bg-white/[0.05] text-cyan-300 border-white/10',
+              )}
+            >
+              {dailyVictory.sleepDaysWeek >= 5
+                ? `🔥 Semana ganadora · ${dailyVictory.sleepDaysWeek}/7`
+                : `Constancia · ${dailyVictory.sleepDaysWeek}/7 días`}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-3 gap-2">
+            {/* Pillar 1: Entreno */}
+            <button
+              type="button"
+              onClick={() => {
+                hapticTap();
+                router.push('/routines?reels=1');
+              }}
+              className={cn(
+                'rounded-2xl px-2.5 py-2 border text-left transition active:scale-95 cursor-pointer flex items-center justify-between gap-1.5',
+                dailyVictory.workoutDone
+                  ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-200'
+                  : 'bg-white/[0.03] border-white/[0.07] text-neutral-300 hover:border-cyan-400/30',
+              )}
+            >
+              <div className="min-w-0">
+                <span className="block text-[9px] font-bold uppercase tracking-wider opacity-80">
+                  1. Entreno
+                </span>
+                <span className="block text-xs font-black font-mono truncate mt-0.5">
+                  {dailyVictory.workoutDone
+                    ? dailyVictory.setsLoggedOnSelectedDate > 0
+                      ? `✓ ${dailyVictory.setsLoggedOnSelectedDate} series`
+                      : '✓ Listo'
+                    : 'Entrenar ▶'}
+                </span>
+              </div>
+              <Dumbbell
+                className={cn(
+                  'w-3.5 h-3.5 shrink-0',
+                  dailyVictory.workoutDone ? 'text-emerald-300' : 'text-cyan-400',
+                )}
+              />
+            </button>
+
+            {/* Pillar 2: Agua & Proteína */}
+            <button
+              type="button"
+              onClick={() => {
+                if (dailyVictory.currentWaterLiters < targetWaterLiters) {
+                  handleWaterDelta(1);
+                } else {
+                  hapticTap();
+                  window.dispatchEvent(
+                    new CustomEvent('open-social-create', { detail: { view: 'meal' } }),
+                  );
+                }
+              }}
+              className={cn(
+                'rounded-2xl px-2.5 py-2 border text-left transition active:scale-95 cursor-pointer flex items-center justify-between gap-1.5',
+                dailyVictory.nutritionDone
+                  ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-200'
+                  : 'bg-white/[0.03] border-white/[0.07] text-neutral-300 hover:border-sky-400/30',
+              )}
+            >
+              <div className="min-w-0">
+                <span className="block text-[9px] font-bold uppercase tracking-wider opacity-80">
+                  2. Agua/Comida
+                </span>
+                <span className="block text-xs font-black font-mono truncate mt-0.5 tabular-nums">
+                  {dailyVictory.nutritionDone
+                    ? '✓ Meta lista'
+                    : `${dailyVictory.nutritionPct}% · +Agua`}
+                </span>
+              </div>
+              <Droplets
+                className={cn(
+                  'w-3.5 h-3.5 shrink-0',
+                  dailyVictory.nutritionDone ? 'text-emerald-300' : 'text-sky-400',
+                )}
+              />
+            </button>
+
+            {/* Pillar 3: Sueño 1-Toque */}
+            <button
+              type="button"
+              onClick={() => {
+                if (!dailyVictory.sleepDone && selectedDate === todayStr) {
+                  handleQuickCheckSleep();
+                } else {
+                  hapticTap();
+                  window.dispatchEvent(
+                    new CustomEvent('open-social-create', {
+                      detail: { view: 'biometrics' },
+                    }),
+                  );
+                }
+              }}
+              className={cn(
+                'rounded-2xl px-2.5 py-2 border text-left transition active:scale-95 cursor-pointer flex items-center justify-between gap-1.5',
+                dailyVictory.sleepDone
+                  ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-200'
+                  : 'bg-white/[0.03] border-white/[0.07] text-neutral-300 hover:border-indigo-400/30',
+              )}
+            >
+              <div className="min-w-0">
+                <span className="block text-[9px] font-bold uppercase tracking-wider opacity-80">
+                  3. Sueño ±1h
+                </span>
+                <span className="block text-xs font-black font-mono truncate mt-0.5">
+                  {dailyVictory.sleepDone ? '✓ Cumplido' : '✓ Cumplí hoy'}
+                </span>
+              </div>
+              {dailyVictory.sleepDone ? (
+                <Check className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
+              ) : (
+                <Moon className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
+              )}
+            </button>
+          </div>
         </div>
 
         {/* ═════════════════════════════════════════════════════════
@@ -819,7 +1212,7 @@ export function ClientDashboardView() {
               waterGlasses={waterGlasses}
               targetWaterLiters={targetWaterLiters}
               onWaterDelta={handleWaterDelta}
-              updatingWater={updatingWater}
+              onQuickCheckSleep={handleQuickCheckSleep}
               user={user}
             />
           </div>

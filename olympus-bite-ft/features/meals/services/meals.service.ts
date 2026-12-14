@@ -6,6 +6,28 @@ import type {
   ClientMealsGroup,
 } from "../types/meals.types";
 
+/**
+ * Reintenta automaticamente fallos transitorios (red movil inestable, IA
+ * saturada) para que el atleta no tenga que volver a tocar "guardar".
+ */
+async function withRetry<T>(
+  fn: () => Promise<T>,
+  retries = 2,
+  baseDelayMs = 900,
+): Promise<T> {
+  let lastError: unknown;
+  for (let attempt = 0; attempt <= retries; attempt += 1) {
+    try {
+      return await fn();
+    } catch (err) {
+      lastError = err;
+      if (attempt === retries) break;
+      await new Promise((r) => setTimeout(r, baseDelayMs * (attempt + 1)));
+    }
+  }
+  throw lastError;
+}
+
 export const mealsService = {
   getByUser: (userId: string) =>
     api.get<ApiResponse<Meal[]>>(`/meals/user/${userId}`),
@@ -33,7 +55,10 @@ export const mealsService = {
       goalRating?: string;
       date?: string;
     },
-  ) => api.post<ApiResponse<Meal>>(`/meals/${userId}`, data),
+  ) =>
+    // El backend ignora duplicados identicos de los ultimos 3 min, por eso es
+    // seguro reintentar si la señal se cae a mitad del guardado.
+    withRetry(() => api.post<ApiResponse<Meal>>(`/meals/${userId}`, data), 2),
 
   analyzePhoto: (
     imagesBase64: string[],
@@ -48,10 +73,15 @@ export const mealsService = {
       dietaryPreferences?: string;
     },
   ) =>
-    api.post<ApiResponse<FoodAnalysis>>("/meals/analyze/photo", {
-      imagesBase64,
-      ...context,
-    }),
+    withRetry(
+      () =>
+        api.post<ApiResponse<FoodAnalysis>>("/meals/analyze/photo", {
+          imagesBase64,
+          ...context,
+        }),
+      1,
+      1500,
+    ),
 
   getRecommendations: (userId: string) =>
     api.get<ApiResponse<Meal[]>>(`/meals/recommendations/${userId}`),

@@ -158,6 +158,7 @@ Sé lo más preciso posible con los valores nutricionales. Si no puedes identifi
             Authorization: `Bearer ${this.apiKey}`,
           },
           body: JSON.stringify(requestBody),
+          signal: AbortSignal.timeout(15_000),
         });
 
         if (!response.ok) {

@@ -22,6 +22,8 @@ import {
 } from "lucide-react";
 import { toast } from "react-hot-toast";
 import { cn } from "@/shared/lib/utils";
+import { hapticTap, hapticSuccess } from "@/shared/lib/haptics";
+import { usePersistentRestTimer } from "../hooks/usePersistentRestTimer";
 import { MUSCLE_GROUPS } from "@/shared/lib/constants";
 import { calcCalories } from "./CaloriesBurnedTracker";
 import { ExerciseInfoModal } from "./ExerciseInfoModal";
@@ -203,16 +205,36 @@ function ReelExerciseSlide({
   const muscleInfo =
     MUSCLE_GROUPS[exercise.muscleGroup as keyof typeof MUSCLE_GROUPS];
   const coachNote = cleanCoachNotes(exercise.observations);
+  const [rewardPop, setRewardPop] = useState<{ id: number; text: string } | null>(
+    null,
+  );
+  const rewardTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (rewardTimeoutRef.current) clearTimeout(rewardTimeoutRef.current);
+    };
+  }, []);
 
   const handleFireComplete = async () => {
     if (isSavingThisSet) return;
+    const setNum = selectedSetIdx + 1;
+    const setVol = Math.round(weightDisplay * repsInput);
+    const popLabel =
+      setVol > 0
+        ? `+${setVol.toLocaleString("es")} ${weightUnit} sumados · ¡Serie ${setNum} lista! ⚡`
+        : `+${repsInput} reps · ¡Serie ${setNum} lista! ⚡`;
+    setRewardPop({ id: Date.now(), text: popLabel });
+    if (rewardTimeoutRef.current) clearTimeout(rewardTimeoutRef.current);
+    rewardTimeoutRef.current = setTimeout(() => setRewardPop(null), 1750);
+
     const weightKg =
       weightDisplay > 0
         ? weightUnit === "lbs"
           ? Number((weightDisplay / 2.20462).toFixed(2))
           : weightDisplay
         : null;
-    await onCompleteSet(exercise, selectedSetIdx + 1, weightKg, repsInput);
+    await onCompleteSet(exercise, setNum, weightKg, repsInput);
   };
 
   return (
@@ -466,7 +488,10 @@ function ReelExerciseSlide({
               <button
                 key={sIdx}
                 type="button"
-                onClick={() => setSelectedSetIdx(sIdx)}
+                onClick={() => {
+                  hapticTap();
+                  setSelectedSetIdx(sIdx);
+                }}
                 className={cn(
                   "flex-1 min-w-[68px] py-2 px-2.5 rounded-2xl border text-center transition-all cursor-pointer active:scale-95",
                   isSelected
@@ -495,9 +520,10 @@ function ReelExerciseSlide({
           <div className="rounded-2xl bg-[#111520]/95 border border-white/12 p-2 flex items-center justify-between">
             <button
               type="button"
-              onClick={() =>
-                setWeightDisplay((w) => Math.max(0, Number((w - weightStep).toFixed(2))))
-              }
+              onClick={() => {
+                hapticTap();
+                setWeightDisplay((w) => Math.max(0, Number((w - weightStep).toFixed(2))));
+              }}
               className="w-10 h-10 rounded-xl bg-white/[0.07] hover:bg-white/15 flex items-center justify-center text-white active:scale-90 transition cursor-pointer shrink-0"
               aria-label="Bajar peso"
             >
@@ -522,9 +548,10 @@ function ReelExerciseSlide({
 
             <button
               type="button"
-              onClick={() =>
-                setWeightDisplay((w) => Number((w + weightStep).toFixed(2)))
-              }
+              onClick={() => {
+                hapticTap();
+                setWeightDisplay((w) => Number((w + weightStep).toFixed(2)));
+              }}
               className="w-10 h-10 rounded-xl bg-white/[0.07] hover:bg-white/15 flex items-center justify-center text-white active:scale-90 transition cursor-pointer shrink-0"
               aria-label="Subir peso"
             >
@@ -536,7 +563,10 @@ function ReelExerciseSlide({
           <div className="rounded-2xl bg-[#111520]/95 border border-white/12 p-2 flex items-center justify-between">
             <button
               type="button"
-              onClick={() => setRepsInput((r) => Math.max(1, r - 1))}
+              onClick={() => {
+                hapticTap();
+                setRepsInput((r) => Math.max(1, r - 1));
+              }}
               className="w-10 h-10 rounded-xl bg-white/[0.07] hover:bg-white/15 flex items-center justify-center text-white active:scale-90 transition cursor-pointer shrink-0"
               aria-label="Menos repeticiones"
             >
@@ -560,7 +590,10 @@ function ReelExerciseSlide({
 
             <button
               type="button"
-              onClick={() => setRepsInput((r) => r + 1)}
+              onClick={() => {
+                hapticTap();
+                setRepsInput((r) => r + 1);
+              }}
               className="w-10 h-10 rounded-xl bg-white/[0.07] hover:bg-white/15 flex items-center justify-center text-white active:scale-90 transition cursor-pointer shrink-0"
               aria-label="Más repeticiones"
             >
@@ -569,27 +602,44 @@ function ReelExerciseSlide({
           </div>
         </div>
 
-        {/* Giant 1-Thumb Primary Completion CTA */}
-        <button
-          type="button"
-          disabled={isSavingThisSet}
-          onClick={handleFireComplete}
-          className={cn(
-            "w-full py-4 rounded-2xl font-display font-black text-sm sm:text-base uppercase tracking-wider flex items-center justify-center gap-2 transition-all active:scale-[0.97] cursor-pointer disabled:opacity-60",
-            existingSet?.completed
-              ? "bg-emerald-400 hover:bg-emerald-300 text-slate-950 shadow-[0_0_25px_rgba(52,211,153,0.35)]"
-              : "bg-gradient-to-r from-cyan-400 via-cyan-300 to-emerald-300 text-slate-950 shadow-[0_0_28px_rgba(0,240,255,0.42)]",
-          )}
-        >
-          <Check className="w-5 h-5 stroke-[3]" />
-          <span>
-            {isSavingThisSet
-              ? "Guardando serie..."
-              : existingSet?.completed
+        {/* Instant Micro-Reward Pop + Giant 1-Thumb Primary Completion CTA */}
+        <div className="relative">
+          <AnimatePresence>
+            {rewardPop && (
+              <motion.div
+                key={rewardPop.id}
+                initial={{ opacity: 0, y: 10, scale: 0.92 }}
+                animate={{ opacity: 1, y: -8, scale: 1 }}
+                exit={{ opacity: 0, y: -22, scale: 0.95 }}
+                transition={{ duration: 0.22 }}
+                className="pointer-events-none absolute -top-10 inset-x-0 flex justify-center z-30"
+              >
+                <span className="px-3.5 py-1.5 rounded-full bg-emerald-400 text-slate-950 font-mono font-black text-xs shadow-[0_8px_24px_rgba(52,211,153,0.45)]">
+                  {rewardPop.text}
+                </span>
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          <button
+            type="button"
+            disabled={isSavingThisSet}
+            onClick={handleFireComplete}
+            className={cn(
+              "w-full py-4 rounded-2xl font-display font-black text-sm sm:text-base uppercase tracking-wider flex items-center justify-center gap-2 transition-all active:scale-[0.97] cursor-pointer disabled:opacity-60",
+              existingSet?.completed
+                ? "bg-emerald-400 hover:bg-emerald-300 text-slate-950 shadow-[0_0_25px_rgba(52,211,153,0.35)]"
+                : "bg-gradient-to-r from-cyan-400 via-cyan-300 to-emerald-300 text-slate-950 shadow-[0_0_28px_rgba(0,240,255,0.42)]",
+            )}
+          >
+            <Check className="w-5 h-5 stroke-[3]" />
+            <span>
+              {existingSet?.completed
                 ? `Actualizar Serie ${selectedSetIdx + 1} (${weightDisplay > 0 ? `${weightDisplay} ${weightUnit}` : "Corp"} × ${repsInput})`
                 : `Completar Serie ${selectedSetIdx + 1} · ${weightDisplay > 0 ? `${weightDisplay} ${weightUnit}` : "Corp"} × ${repsInput}`}
-          </span>
-        </button>
+            </span>
+          </button>
+        </div>
       </div>
     </section>
   );
@@ -639,7 +689,12 @@ export function WorkoutReelsView({
     bestText: string;
   } | null>(null);
 
-  const [restRemaining, setRestRemaining] = useState<number>(0);
+  const {
+    restRemaining,
+    startRest,
+    adjustRest,
+    skipRest,
+  } = usePersistentRestTimer();
   const [sessionStart] = useState(() => Date.now());
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [prCount, setPrCount] = useState(0);
@@ -659,14 +714,6 @@ export function WorkoutReelsView({
     }, 1000);
     return () => clearInterval(timer);
   }, [sessionStart]);
-
-  useEffect(() => {
-    if (restRemaining <= 0) return;
-    const t = setInterval(() => {
-      setRestRemaining((prev) => (prev <= 1 ? 0 : prev - 1));
-    }, 1000);
-    return () => clearInterval(t);
-  }, [restRemaining]);
 
   const dictByName = useMemo(() => {
     const map = new Map<string, ExerciseDict>();
@@ -699,6 +746,29 @@ export function WorkoutReelsView({
   );
   const progressPct =
     totalSetsDay > 0 ? Math.round((completedSetsDay / totalSetsDay) * 100) : 0;
+
+  const sessionVolumeKg = useMemo(
+    () =>
+      exercises.reduce((total, ex) => {
+        const sets = getSetsForExercise(ex.id);
+        return (
+          total +
+          sets.reduce((acc, s) => {
+            if (!s.completed) return acc;
+            return acc + (Number(s.weight) || 0) * (Number(s.reps) || 0);
+          }, 0)
+        );
+      }, 0),
+    [exercises, getSetsForExercise],
+  );
+
+  const sessionVolumeDisplay = useMemo(
+    () =>
+      weightUnit === "lbs"
+        ? Math.round(sessionVolumeKg * 2.20462)
+        : Math.round(sessionVolumeKg),
+    [sessionVolumeKg, weightUnit],
+  );
 
   const muscleGroups = useMemo(
     () => [...new Set(exercises.map((e) => e.muscleGroup))],
@@ -744,6 +814,7 @@ export function WorkoutReelsView({
         insight.state !== "fatigue_shield_2w" &&
         e1Rm > insight.bestE1RmKg + 0.05
       ) {
+        hapticSuccess();
         setPrCount((c) => c + 1);
         setPrBanner(`🏆 ¡NUEVO PR en ${exercise.name}!`);
         setTimeout(() => setPrBanner(null), 4200);
@@ -754,14 +825,15 @@ export function WorkoutReelsView({
     window.dispatchEvent(new CustomEvent("vitalfit:data-updated"));
 
     if (!wasAlreadyDone) {
-      setRestRemaining(exercise.restSeconds || 90);
+      startRest(exercise.restSeconds || 90);
 
       const doneInThisExercise =
         currentSets.filter((s) => s.completed).length + 1;
       const totalDoneDayAfter = completedSetsDay + 1;
 
       if (totalDoneDayAfter >= totalSetsDay && totalSetsDay > 0) {
-        setTimeout(() => setShowDayComplete(true), 450);
+        hapticSuccess();
+        setTimeout(() => setShowDayComplete(true), 420);
         return;
       }
 
@@ -851,9 +923,17 @@ export function WorkoutReelsView({
               })}
             </div>
 
-            {/* Live Progress & Kcal */}
-            <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-black/60 border border-white/15 backdrop-blur-xl text-[11px] font-mono font-bold shrink-0">
+            {/* Live Progress, Volume Moved & Kcal */}
+            <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-black/60 border border-white/15 backdrop-blur-xl text-[11px] font-mono font-bold shrink-0">
               <span className="text-cyan-300 font-black">{progressPct}%</span>
+              {sessionVolumeDisplay > 0 && (
+                <>
+                  <span className="text-neutral-500">|</span>
+                  <span className="text-emerald-300 font-black tabular-nums">
+                    {sessionVolumeDisplay.toLocaleString("es")} {weightUnit}
+                  </span>
+                </>
+              )}
               <span className="text-neutral-500">|</span>
               <span className="text-orange-400 flex items-center gap-0.5">
                 <Flame className="w-3 h-3 fill-orange-400" />
@@ -887,21 +967,21 @@ export function WorkoutReelsView({
             </span>
             <button
               type="button"
-              onClick={() => setRestRemaining((r) => Math.max(0, r - 15))}
+              onClick={() => adjustRest(-15)}
               className="px-2 py-0.5 rounded-full bg-white/10 text-[10px] font-bold text-neutral-300 hover:text-white cursor-pointer"
             >
               -15s
             </button>
             <button
               type="button"
-              onClick={() => setRestRemaining((r) => r + 15)}
+              onClick={() => adjustRest(15)}
               className="px-2 py-0.5 rounded-full bg-white/10 text-[10px] font-bold text-neutral-300 hover:text-white cursor-pointer"
             >
               +15s
             </button>
             <button
               type="button"
-              onClick={() => setRestRemaining(0)}
+              onClick={skipRest}
               className="px-2.5 py-0.5 rounded-full bg-cyan-400 text-slate-950 text-[10px] font-black uppercase cursor-pointer"
             >
               Saltar
@@ -1059,51 +1139,90 @@ export function WorkoutReelsView({
             </div>
 
             <div className="space-y-2 max-w-sm">
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-400/15 border border-emerald-400/35 text-[11px] font-black uppercase tracking-widest text-emerald-300">
+                ⚡ Victoria del Día · Semana {weekNumber}
+              </span>
               <h2 className="font-display font-black text-3xl uppercase text-white">
                 ¡Día {activeDay?.dayNumber} Completado!
               </h2>
               <p className="text-xs font-bold uppercase tracking-widest text-cyan-300">
-                {activeDay?.focusArea} · Semana {weekNumber}
+                {activeDay?.focusArea}
               </p>
-              <p className="text-xs text-neutral-400">
-                Cerraste tu anillo de entrenamiento de hoy en tu bloque de 90 días.
+              <p className="text-xs text-neutral-300">
+                Sumaste trabajo real a tu bloque de 90 días. Cada serie de hoy ya cuenta en tu progreso.
               </p>
             </div>
 
-            <div className="grid grid-cols-3 gap-2.5 w-full max-w-sm">
+            <div className="grid grid-cols-2 gap-2.5 w-full max-w-sm">
+              <div className="p-3.5 rounded-2xl bg-emerald-400/10 border border-emerald-400/30">
+                <span className="block text-[10px] uppercase text-emerald-300 font-bold">
+                  Peso Movido Hoy
+                </span>
+                <span className="text-xl font-black font-mono text-white tabular-nums">
+                  {sessionVolumeDisplay > 0
+                    ? `${sessionVolumeDisplay.toLocaleString("es")} ${weightUnit}`
+                    : "Peso Corp."}
+                </span>
+              </div>
+              <div className="p-3.5 rounded-2xl bg-cyan-400/10 border border-cyan-400/30">
+                <span className="block text-[10px] uppercase text-cyan-300 font-bold">
+                  Series Ganadas
+                </span>
+                <span className="text-xl font-black font-mono text-cyan-300 tabular-nums">
+                  ✓ {completedSetsDay}/{totalSetsDay}
+                </span>
+              </div>
               <div className="p-3.5 rounded-2xl bg-white/[0.05] border border-white/10">
                 <span className="block text-[10px] uppercase text-neutral-400 font-bold">
-                  Tiempo
+                  Tiempo Activo
                 </span>
-                <span className="text-lg font-black font-mono text-white">
+                <span className="text-lg font-black font-mono text-white tabular-nums">
                   {formatTimer(elapsedSeconds)}
                 </span>
               </div>
               <div className="p-3.5 rounded-2xl bg-amber-400/10 border border-amber-400/30">
                 <span className="block text-[10px] uppercase text-amber-300 font-bold">
-                  Récords
+                  {prCount > 0 ? "Nuevos Récords" : "Energía Activa"}
                 </span>
-                <span className="text-lg font-black font-mono text-amber-300">
-                  🏆 {prCount}
-                </span>
-              </div>
-              <div className="p-3.5 rounded-2xl bg-white/[0.05] border border-white/10">
-                <span className="block text-[10px] uppercase text-neutral-400 font-bold">
-                  Kcal
-                </span>
-                <span className="text-lg font-black font-mono text-orange-400">
-                  🔥 {Math.max(15, burnedKcal)}
+                <span className="text-lg font-black font-mono text-amber-300 tabular-nums">
+                  {prCount > 0 ? `🏆 ${prCount} PR` : `🔥 ${Math.max(15, burnedKcal)} kcal`}
                 </span>
               </div>
             </div>
 
-            <button
-              type="button"
-              onClick={onExitToList}
-              className="w-full max-w-sm py-4 rounded-2xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-display font-black text-sm uppercase tracking-wider shadow-[0_0_25px_rgba(0,240,255,0.4)] cursor-pointer active:scale-95 transition"
-            >
-              Finalizar Sesión
-            </button>
+            <div className="w-full max-w-sm space-y-2.5">
+              <button
+                type="button"
+                onClick={async () => {
+                  hapticTap();
+                  const volPart =
+                    sessionVolumeDisplay > 0
+                      ? ` · ${sessionVolumeDisplay.toLocaleString("es")} ${weightUnit} movidos`
+                      : "";
+                  const text = `⚡ ¡Día ${activeDay?.dayNumber} completado (${activeDay?.focusArea})! ${completedSetsDay} series listas${volPart} en mi bloque de 90 días — Vital Fit Labs 🔥`;
+                  if (navigator.share) {
+                    await navigator
+                      .share({ title: "Vital Fit Labs", text })
+                      .catch(() => {});
+                  } else if (navigator.clipboard) {
+                    await navigator.clipboard.writeText(text);
+                    toast.success("¡Victoria copiada para compartir! 🔥");
+                  }
+                }}
+                className="w-full py-3.5 rounded-2xl bg-white/10 hover:bg-white/15 border border-white/15 text-white font-display font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer active:scale-95 transition"
+              >
+                <Share2 className="w-4 h-4 text-cyan-300" />
+                <span>Compartir Victoria de Hoy 🔥</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={onExitToList}
+                className="w-full py-4 rounded-2xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-display font-black text-sm uppercase tracking-wider shadow-[0_0_25px_rgba(0,240,255,0.4)] cursor-pointer active:scale-95 transition"
+              >
+                Finalizar Sesión
+              </button>
+            </div>
           </motion.div>
         )}
       </AnimatePresence>

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { AnimatePresence, motion } from "framer-motion";
 import {
@@ -22,6 +22,7 @@ import { dashboardService } from "@/features/dashboard/services/dashboard.servic
 import { clientsService } from "@/features/clients/services/clients.service";
 import { FoodScanner } from "@/features/meals/components/FoodScanner";
 import { cn, getLocalDateString } from "@/shared/lib/utils";
+import { hapticTap, hapticMedium } from "@/shared/lib/haptics";
 
 type SheetView = "hub" | "meal" | "biometrics";
 
@@ -46,9 +47,10 @@ export function SocialQuickCreateSheet() {
   const [view, setView] = useState<SheetView>("hub");
   const [mealType, setMealType] = useState<string>(guessMealTypeByHour);
 
-  // Quick Water State
+  // Quick Water State (Instant Optimistic Multi-Tap)
   const [waterGlasses, setWaterGlasses] = useState<number>(0);
-  const [savingWater, setSavingWater] = useState(false);
+  const waterGlassesRef = useRef<number>(0);
+  const waterSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Quick Weight & Sleep State
   const defaultUnit: "kg" | "lbs" =
@@ -85,6 +87,7 @@ export function SocialQuickCreateSheet() {
     try {
       const res = await dashboardService.getClientDashboard(user.id);
       if (res?.data && typeof res.data.waterGlasses === "number") {
+        waterGlassesRef.current = res.data.waterGlasses;
         setWaterGlasses(res.data.waterGlasses);
       }
     } catch {
@@ -127,24 +130,29 @@ export function SocialQuickCreateSheet() {
     window.dispatchEvent(new CustomEvent("vitalfit:data-updated"));
   };
 
-  const handleWaterDelta = async (delta: number) => {
-    if (!user || savingWater) return;
-    const next = Math.max(0, Math.min(24, waterGlasses + delta));
+  const handleWaterDelta = (delta: number) => {
+    if (!user) return;
+    hapticTap();
+    const prev = waterGlassesRef.current;
+    const next = Math.max(0, Math.min(24, prev + delta));
+    if (next === prev) return;
+    waterGlassesRef.current = next;
     setWaterGlasses(next);
-    setSavingWater(true);
-    try {
-      await dashboardService.updateWater(user.id, todayStr, next);
-      notifyDataUpdated();
-      if (delta > 0) {
-        toast.success(`💧 ${(next * 0.25).toFixed(2)} L registrados hoy`, {
-          duration: 1600,
-        });
-      }
-    } catch {
-      toast.error("No se pudo guardar el agua");
-    } finally {
-      setSavingWater(false);
+
+    if (waterSyncTimerRef.current) {
+      clearTimeout(waterSyncTimerRef.current);
     }
+    const userId = user.id;
+    waterSyncTimerRef.current = setTimeout(() => {
+      void dashboardService
+        .updateWater(userId, todayStr, waterGlassesRef.current)
+        .then(() => {
+          notifyDataUpdated();
+        })
+        .catch(() => {
+          toast.error("No se pudo guardar el agua");
+        });
+    }, 260);
   };
 
   const handleSaveWeight = async () => {
@@ -154,6 +162,7 @@ export function SocialQuickCreateSheet() {
       toast.error("Ingresa un peso válido");
       return;
     }
+    hapticMedium();
     setSavingWeight(true);
     try {
       const res = await clientsService.logWeeklyWeighIn(user.id, {
@@ -185,6 +194,7 @@ export function SocialQuickCreateSheet() {
 
   const handleSaveSleep = async () => {
     if (!user || savingSleep) return;
+    hapticMedium();
     setSavingSleep(true);
     try {
       const hoursSlept = calcSleepHours(bedtime, wakeTime);
@@ -348,7 +358,7 @@ export function SocialQuickCreateSheet() {
                         <button
                           type="button"
                           onClick={() => handleWaterDelta(-1)}
-                          disabled={waterGlasses <= 0 || savingWater}
+                          disabled={waterGlasses <= 0}
                           className="w-9 h-9 rounded-xl bg-white/[0.05] hover:bg-white/10 border border-white/10 flex items-center justify-center text-neutral-300 disabled:opacity-35 transition active:scale-95 cursor-pointer"
                           aria-label="Restar un vaso"
                         >
@@ -357,7 +367,6 @@ export function SocialQuickCreateSheet() {
                         <button
                           type="button"
                           onClick={() => handleWaterDelta(1)}
-                          disabled={savingWater}
                           className="px-3.5 h-9 rounded-xl bg-sky-400 hover:bg-sky-300 text-slate-950 font-black text-xs uppercase tracking-wider flex items-center gap-1 shadow-[0_0_16px_rgba(56,189,248,0.35)] transition active:scale-95 cursor-pointer"
                         >
                           <Plus className="w-3.5 h-3.5 stroke-[2.8]" />
@@ -366,7 +375,6 @@ export function SocialQuickCreateSheet() {
                         <button
                           type="button"
                           onClick={() => handleWaterDelta(2)}
-                          disabled={savingWater}
                           className="px-3 h-9 rounded-xl bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/40 text-sky-200 font-black text-xs uppercase tracking-wider transition active:scale-95 cursor-pointer"
                         >
                           +500 ml
