@@ -11,7 +11,6 @@ import { RoutineBuilder, RoutineForm } from "@/features/routines/components/Rout
 import { RoutineCalendar } from "@/features/routines/components/RoutineCalendar";
 import { ClientRoutinesView } from "@/features/routines/components/ClientRoutinesView";
 import { RoutineTemplateModal } from "@/features/routines/components/RoutineTemplateModal";
-import { CustomTemplatesView } from "@/features/routines/components/CustomTemplatesView";
 import { ClinicalLogBar } from "@/features/routines/components/ClinicalLogBar";
 import { EvolutionLayersView } from "@/features/routines/components/EvolutionLayersView";
 import type { RoutinePreset } from "@/features/routines/data/preset-routines";
@@ -23,11 +22,11 @@ import type {
 } from "@/features/routines/types/routines.types";
 import type { User } from "@/shared/types/common.types";
 import { cn } from "@/shared/lib/utils";
-import { Sparkles, Trash2 } from "lucide-react";
+import { Trash2 } from "lucide-react";
 import { toast } from "react-hot-toast";
 
 type ViewMode = "overview" | "detail" | "tracking" | "create" | "edit" | "myRoutine" | "evolution";
-type OverviewTab = "myTraining" | "cards" | "templates" | "calendar";
+type OverviewTab = "myTraining" | "cards" | "calendar";
 
 import { useRouter } from 'next/navigation';
 
@@ -139,9 +138,7 @@ function TrainerRoutinesPage() {
     if (typeof window !== "undefined") {
       const params = new URLSearchParams(window.location.search);
       const tabParam = params.get("tab");
-      if (tabParam === "templates") {
-        setOverviewTab("templates");
-      } else if (tabParam === "cards") {
+      if (tabParam === "cards") {
         setOverviewTab("cards");
       } else if (tabParam === "calendar") {
         setOverviewTab("calendar");
@@ -362,39 +359,23 @@ function TrainerRoutinesPage() {
               : `${routines.length} rutinas del equipo · ${routines.filter(isMine).length} asignadas por ti`
           }
           action={
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setOverviewTab("templates")}
-                className={cn(
-                  "px-3.5 py-2 rounded-xl text-xs font-black uppercase tracking-wider transition-all flex items-center gap-1.5 shadow-sm cursor-pointer active:scale-95 border",
-                  overviewTab === "templates"
-                    ? "bg-white text-black border-white shadow-sm font-semibold"
-                    : "bg-white/10 hover:bg-white/15 text-slate-300 hover:text-white border-white/10",
-                )}
-              >
-                <Sparkles className="w-3.5 h-3.5 text-amber-400" />
-                <span>Personalizadas</span>
-              </button>
-              <Button
-                size="md"
-                onClick={() => {
-                  setPreselectedPreset(null);
-                  setView("create");
-                }}
-              >
-                + Nueva rutina
-              </Button>
-            </div>
+            <Button
+              size="md"
+              onClick={() => {
+                setPreselectedPreset(null);
+                setView("create");
+              }}
+            >
+              + Nueva rutina
+            </Button>
           }
         />
 
-        {/* Tab toggle: Mi Entrenamiento (Vital Fit Labs) / Rutinas de Atletas / Plantillas / Calendario */}
+        {/* Tab toggle: Mi Entrenamiento (Vital Fit Labs) / Rutinas de Atletas / Calendario */}
         <div className="mb-5 flex w-fit items-center gap-1 rounded-full border border-white/8 bg-white/5 p-1 overflow-x-auto max-w-full">
           {[
             { key: "myTraining" as OverviewTab, label: "🔥 Mi Entrenamiento (Vital Fit Labs)" },
             { key: "cards" as OverviewTab, label: `🗂️ Rutinas de Atletas (${routines.length})` },
-            { key: "templates" as OverviewTab, label: "⭐ Personalizadas (Plantillas)" },
             { key: "calendar" as OverviewTab, label: "📅 Calendario" },
           ].map((tab) => (
             <button
@@ -415,22 +396,6 @@ function TrainerRoutinesPage() {
 
         {overviewTab === "myTraining" ? (
           <ClientRoutinesView />
-        ) : overviewTab === "templates" ? (
-          <CustomTemplatesView
-            clients={clients}
-            trainerId={user?.id}
-            onAssignTemplate={async (clientId, routineName, template) => {
-              if (!user) return;
-              const routineForm: RoutineForm = {
-                name: routineName,
-                description: template.description,
-                clientId,
-                weekCount: template.weekCount,
-                days: template.days,
-              };
-              await handleCreateRoutine(routineForm);
-            }}
-          />
         ) : loading ? (
           <div className="grid gap-4 md:grid-cols-2">
             {[1, 2].map((i) => (
@@ -449,19 +414,12 @@ function TrainerRoutinesPage() {
               Sin rutinas asignadas aún
             </h3>
             <p className="mx-auto mt-2 max-w-sm text-sm text-slate-400">
-              Crea una rutina desde cero o asigna una plantilla personalizada a tus alumnos.
+              Crea una rutina personalizada para tu alumno desde cero o desde su Ficha Técnica con IA.
             </p>
             <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
               <Button onClick={() => setView("create")}>
                 + Crear desde cero
               </Button>
-              <button
-                type="button"
-                onClick={() => setOverviewTab("templates")}
-                className="px-4 py-2.5 rounded-xl bg-white hover:bg-neutral-100 text-black text-xs font-semibold uppercase tracking-wider shadow-sm transition-all cursor-pointer"
-              >
-                ⭐ Ver Plantillas Personalizadas
-              </button>
             </div>
           </div>
         ) : overviewTab === "calendar" ? (
