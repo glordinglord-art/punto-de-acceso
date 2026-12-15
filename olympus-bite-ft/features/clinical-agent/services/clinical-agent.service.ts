@@ -1,11 +1,15 @@
 import { api } from "@/shared/lib/api";
 import type { ApiResponse } from "@/shared/types/common.types";
+import type { ClinicalMediaAttachmentPayload } from "../utils/clinical-media-optimizer";
 
 export interface ChatMessage {
   id: string;
   role: 'user' | 'ai';
   content: string;
   createdAt: string;
+  /** Vista previa local en la sesión actual (no infla BD ni reenvía tokens) */
+  previewDataUrl?: string;
+  previewBadge?: string;
 }
 
 // ═══════════════════════════════════════════════════════════
@@ -274,10 +278,15 @@ export interface ExecuteActionResult {
 }
 
 export const clinicalAgentService = {
-  sendMessage: (trainerId: string, message: string, signal?: AbortSignal) =>
+  sendMessage: (
+    trainerId: string,
+    message: string,
+    signal?: AbortSignal,
+    attachment?: ClinicalMediaAttachmentPayload,
+  ) =>
     api.post<ApiResponse<{ reply: string; messageId: string | null }>>(
       `/clinical-agent/chat/${trainerId}`,
-      { message },
+      { message, ...(attachment ? { attachment } : {}) },
       { signal },
     ),
 
@@ -307,6 +316,7 @@ export const clinicalAgentService = {
       trainerId?: string;
       message: string;
       trainerPrivateNotes?: string;
+      attachment?: ClinicalMediaAttachmentPayload;
     },
     signal?: AbortSignal,
   ) =>

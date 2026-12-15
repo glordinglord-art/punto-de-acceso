@@ -6,6 +6,10 @@ import {
   parseRoutineActions,
   type ExecuteActionResult,
 } from "@/features/clinical-agent/services/clinical-agent.service";
+import {
+  optimizeClinicalFiles,
+  type OptimizedClinicalMedia,
+} from "@/features/clinical-agent/utils/clinical-media-optimizer";
 import { ClinicalRoutineProposalCard } from "@/features/clinical-agent/components/ClinicalRoutineProposalCard";
 import type { User } from "@/shared/types/common.types";
 import ReactMarkdown from "react-markdown";
@@ -20,6 +24,10 @@ import {
   Stethoscope,
   CheckCheck,
   Square,
+  ImagePlus,
+  Film,
+  Loader2,
+  X,
 } from "lucide-react";
 import { useConfirm } from "@/shared/contexts/ConfirmContext";
 import { toast } from "react-hot-toast";
@@ -33,6 +41,8 @@ interface Message {
   id: string;
   role: "user" | "ai";
   content: string;
+  previewDataUrl?: string;
+  previewBadge?: string;
 }
 
 const CLINICAL_WORKFLOW_STEPS = [
@@ -80,7 +90,12 @@ export function ClientAiChat({ client, onAthleteUpdated }: ClientAiChatProps) {
   const [isLoading, setIsLoading] = useState(false);
   const [isFetchingHistory, setIsFetchingHistory] = useState(true);
   const [batchSignals, setBatchSignals] = useState<Record<string, number>>({});
+  const [pendingMedia, setPendingMedia] =
+    useState<OptimizedClinicalMedia | null>(null);
+  const [optimizingMedia, setOptimizingMedia] = useState(false);
+  const [zoomImageUrl, setZoomImageUrl] = useState<string | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
@@ -193,15 +208,77 @@ export function ClientAiChat({ client, onAthleteUpdated }: ClientAiChatProps) {
     }
   };
 
-  const handleSend = async (customPrompt?: string) => {
-    const userMessage = (customPrompt || input).trim();
-    if (!userMessage || isLoading) return;
+  const handleFilesSelected = async (files: FileList | File[] | null) => {
+    if (!files || files.length === 0) return;
+    setOptimizingMedia(true);
+    try {
+      const optimized = await optimizeClinicalFiles(files);
+      setPendingMedia(optimized);
+      toast.success(
+        optimized.kind === "video_storyboard"
+          ? `🎬 Video convertido a Storyboard (${optimized.sizeKb} KB · ~${optimized.estimatedTokens} tokens)`
+          : optimized.kind === "collage"
+            ? `🧩 Collage unificado (${optimized.sizeKb} KB · ~${optimized.estimatedTokens} tokens)`
+            : `📷 Foto optimizada (${optimized.sizeKb} KB · ~${optimized.estimatedTokens} tokens)`,
+      );
+    } catch (err) {
+      toast.error(
+        err instanceof Error
+          ? err.message
+          : "No se pudo procesar el archivo visual",
+      );
+    } finally {
+      setOptimizingMedia(false);
+      if (fileInputRef.current) {
+        fileInputRef.current.value = "";
+      }
+    }
+  };
 
-    if (!customPrompt) setInput("");
+  const handlePaste = (e: React.ClipboardEvent<HTMLInputElement>) => {
+    const items = e.clipboardData?.items;
+    if (!items) return;
+    const pastedFiles: File[] = [];
+    for (let i = 0; i < items.length; i += 1) {
+      const item = items[i];
+      if (item.type.startsWith("image/") || item.type.startsWith("video/")) {
+        const f = item.getAsFile();
+        if (f) pastedFiles.push(f);
+      }
+    }
+    if (pastedFiles.length > 0) {
+      e.preventDefault();
+      void handleFilesSelected(pastedFiles);
+    }
+  };
+
+  const handleSend = async (customPrompt?: string) => {
+    const mediaToSend = customPrompt ? null : pendingMedia;
+    const rawInput = (customPrompt || input).trim();
+    if ((!rawInput && !mediaToSend) || isLoading || optimizingMedia) return;
+
+    const userMessage =
+      rawInput ||
+      (mediaToSend?.kind === "video_storyboard"
+        ? `Evalúa biomecánicamente esta secuencia de fotogramas clave del ejercicio de ${client.name}.`
+        : mediaToSend?.kind === "collage"
+          ? `Evalúa clínicamente esta lámina comparativa multi-ángulo de ${client.name}.`
+          : `Evalúa clínicamente esta imagen física/postural de ${client.name}.`);
+
+    if (!customPrompt) {
+      setInput("");
+      setPendingMedia(null);
+    }
     const tempUserId = `temp-user-${Date.now()}`;
     setMessages((prev) => [
       ...prev,
-      { id: tempUserId, role: "user", content: userMessage },
+      {
+        id: tempUserId,
+        role: "user",
+        content: userMessage,
+        previewDataUrl: mediaToSend?.dataUrl,
+        previewBadge: mediaToSend?.summaryBadge,
+      },
     ]);
     setIsLoading(true);
     const controller = new AbortController();
@@ -214,6 +291,17 @@ export function ClientAiChat({ client, onAthleteUpdated }: ClientAiChatProps) {
           trainerId: effectiveTrainerId,
           message: userMessage,
           trainerPrivateNotes: privateNotes,
+          ...(mediaToSend
+            ? {
+                attachment: {
+                  dataUrl: mediaToSend.dataUrl,
+                  kind: mediaToSend.kind,
+                  label: mediaToSend.label,
+                  frameCount: mediaToSend.frameCount,
+                  durationSec: mediaToSend.durationSec,
+                },
+              }
+            : {}),
         },
         controller.signal,
       );
@@ -234,7 +322,10 @@ export function ClientAiChat({ client, onAthleteUpdated }: ClientAiChatProps) {
       ]);
     } catch (error) {
       setMessages((prev) => prev.filter((m) => m.id !== tempUserId));
-      setInput(userMessage);
+      if (!customPrompt) {
+        setInput(rawInput);
+        if (mediaToSend) setPendingMedia(mediaToSend);
+      }
       const isAborted =
         controller.signal.aborted ||
         (error instanceof DOMException && error.name === "AbortError");
@@ -421,6 +512,30 @@ export function ClientAiChat({ client, onAthleteUpdated }: ClientAiChatProps) {
                       : "bg-[#131824] text-neutral-200 border border-white/10 rounded-tl-none"
                   }`}
                 >
+                  {isUser && msg.previewDataUrl && (
+                    <div className="mb-2.5 space-y-1">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setZoomImageUrl(msg.previewDataUrl || null)
+                        }
+                        className="block overflow-hidden rounded-xl border border-amber-400/35 bg-black/50 hover:border-amber-300 transition cursor-pointer"
+                      >
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={msg.previewDataUrl}
+                          alt="Lámina visual del atleta"
+                          className="max-h-44 w-auto object-contain"
+                        />
+                      </button>
+                      {msg.previewBadge && (
+                        <span className="inline-block text-[10px] font-mono text-amber-200/90">
+                          {msg.previewBadge}
+                        </span>
+                      )}
+                    </div>
+                  )}
+
                   {cleanText && (
                     <div className="prose prose-sm prose-invert max-w-none">
                       <ReactMarkdown>{cleanText}</ReactMarkdown>
@@ -488,40 +603,146 @@ export function ClientAiChat({ client, onAthleteUpdated }: ClientAiChatProps) {
         <div ref={messagesEndRef} className="h-2" />
       </div>
 
-      {/* Barra de Entrada */}
-      <div className="p-3 bg-black/60 border-t border-white/10">
-        <div className="relative flex items-center">
-          <input
-            type="text"
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && handleSend()}
-            placeholder={`Debate el caso de ${client.name} o pídele modificar rutina, calorías, agua, sueño, lesiones o metas...`}
-            className="w-full bg-white/5 text-white border border-white/10 focus:border-cyan-500/50 rounded-xl pl-3.5 pr-24 py-3 text-base sm:text-xs focus:outline-none transition-all placeholder-neutral-500"
-            disabled={isLoading}
-          />
-          {isLoading ? (
+      {/* Barra de Entrada + Compresor Visual Ultra-Ligero (Foto / Collage / Video Storyboard) */}
+      <div className="p-3 bg-black/60 border-t border-white/10 space-y-2.5">
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept="image/*,video/*"
+          multiple
+          onChange={(e) => void handleFilesSelected(e.target.files)}
+          className="hidden"
+        />
+
+        {optimizingMedia && (
+          <div className="flex items-center gap-2 rounded-xl border border-cyan-500/30 bg-cyan-500/10 px-3 py-2 text-[11px] font-semibold text-cyan-200">
+            <Loader2 className="w-3.5 h-3.5 animate-spin text-cyan-300 shrink-0" />
+            <span>
+              Comprimiendo a lámina clínica ultra-ligera (mínimo consumo de
+              tokens)...
+            </span>
+          </div>
+        )}
+
+        {pendingMedia && !optimizingMedia && (
+          <div className="flex items-center justify-between gap-2.5 rounded-xl border border-cyan-500/30 bg-[#0d131f] p-2">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <button
+                type="button"
+                onClick={() => setZoomImageUrl(pendingMedia.dataUrl)}
+                title="Toca para ampliar lámina optimizada"
+                className="relative h-12 w-16 shrink-0 overflow-hidden rounded-lg border border-white/15 bg-black hover:border-cyan-400 transition cursor-pointer"
+              >
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={pendingMedia.dataUrl}
+                  alt="Vista previa optimizada"
+                  className="h-full w-full object-cover"
+                />
+                {pendingMedia.kind === "video_storyboard" && (
+                  <span className="absolute bottom-0.5 right-0.5 rounded bg-black/80 px-1 py-0.5 text-[8px] font-mono font-bold text-cyan-300 flex items-center gap-0.5">
+                    <Film className="w-2.5 h-2.5" /> 6x
+                  </span>
+                )}
+              </button>
+              <div className="min-w-0">
+                <p className="text-[11px] font-bold text-white truncate">
+                  {pendingMedia.summaryBadge}
+                </p>
+                <p className="text-[10px] text-emerald-300/90 truncate">
+                  ⚡ Ahorro {pendingMedia.savedPct}% · Solo se envía en este
+                  turno y se recuerda en texto
+                </p>
+              </div>
+            </div>
             <button
               type="button"
-              onClick={handleStop}
-              title="Detener respuesta"
-              className="absolute right-1.5 flex items-center justify-center gap-1 px-2.5 h-9 bg-rose-500/20 hover:bg-rose-500/35 border border-rose-500/45 text-rose-200 text-xs font-bold rounded-lg transition-colors cursor-pointer"
+              onClick={() => setPendingMedia(null)}
+              title="Quitar adjunto"
+              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-white/5 hover:bg-rose-500/20 text-neutral-400 hover:text-rose-300 transition cursor-pointer"
             >
-              <Square className="w-3.5 h-3.5 fill-current" />
-              <span>Detener</span>
+              <X className="w-4 h-4" />
             </button>
-          ) : (
-            <button
-              type="button"
-              onClick={() => handleSend()}
-              disabled={!input.trim()}
-              className="absolute right-1.5 flex items-center justify-center w-9 h-9 bg-cyan-600 hover:bg-cyan-500 disabled:bg-neutral-800 text-white rounded-lg transition-colors cursor-pointer"
-            >
-              <Send className="w-4 h-4" />
-            </button>
-          )}
+          </div>
+        )}
+
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            disabled={isLoading || optimizingMedia}
+            onClick={() => fileInputRef.current?.click()}
+            title="Adjuntar 1-4 fotos del atleta (auto-collage) o video de ejercicio (storyboard de 6 cuadros con mínimo consumo de tokens)"
+            className="flex h-11 px-3 items-center justify-center gap-1.5 rounded-xl bg-white/[0.06] hover:bg-cyan-500/20 border border-white/10 hover:border-cyan-400/40 text-cyan-300 text-xs font-bold transition-all active:scale-95 disabled:opacity-40 cursor-pointer shrink-0"
+          >
+            <ImagePlus className="w-4 h-4" />
+            <span className="hidden sm:inline">Foto / Video</span>
+          </button>
+
+          <div className="relative flex-1 flex items-center min-w-0">
+            <input
+              type="text"
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              onPaste={handlePaste}
+              onKeyDown={(e) => e.key === "Enter" && handleSend()}
+              placeholder={
+                pendingMedia
+                  ? `Contexto opcional para ${client.name} (ej. "Sentadilla 70kg" o "Frente/Perfil") o envía directo...`
+                  : `Debate el caso de ${client.name}, pega foto o adjunta video de técnica...`
+              }
+              className="w-full bg-white/5 text-white border border-white/10 focus:border-cyan-500/50 rounded-xl pl-3.5 pr-24 py-3 text-base sm:text-xs focus:outline-none transition-all placeholder-neutral-500"
+              disabled={isLoading}
+            />
+            {isLoading ? (
+              <button
+                type="button"
+                onClick={handleStop}
+                title="Detener respuesta"
+                className="absolute right-1.5 flex items-center justify-center gap-1 px-2.5 h-9 bg-rose-500/20 hover:bg-rose-500/35 border border-rose-500/45 text-rose-200 text-xs font-bold rounded-lg transition-colors cursor-pointer"
+              >
+                <Square className="w-3.5 h-3.5 fill-current" />
+                <span>Detener</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => handleSend()}
+                disabled={(!input.trim() && !pendingMedia) || optimizingMedia}
+                className="absolute right-1.5 flex items-center justify-center w-9 h-9 bg-cyan-600 hover:bg-cyan-500 disabled:bg-neutral-800 text-white rounded-lg transition-colors cursor-pointer"
+              >
+                <Send className="w-4 h-4" />
+              </button>
+            )}
+          </div>
         </div>
       </div>
+
+      {/* Lightbox para inspeccionar el Collage o Storyboard de 6 fotogramas */}
+      {zoomImageUrl && (
+        <div
+          onClick={() => setZoomImageUrl(null)}
+          className="fixed inset-0 z-[150] flex items-center justify-center bg-black/90 p-4 backdrop-blur-md"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="relative max-h-[92dvh] max-w-4xl overflow-hidden rounded-2xl border border-white/15 bg-[#080b11] p-2 shadow-2xl"
+          >
+            <button
+              type="button"
+              onClick={() => setZoomImageUrl(null)}
+              className="absolute right-3 top-3 z-10 flex h-8 w-8 items-center justify-center rounded-full bg-black/80 border border-white/20 text-white hover:bg-rose-500/30 cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={zoomImageUrl}
+              alt="Lámina clínica ampliada"
+              className="max-h-[86dvh] w-auto rounded-xl object-contain"
+            />
+          </div>
+        </div>
+      )}
     </div>
   );
 }

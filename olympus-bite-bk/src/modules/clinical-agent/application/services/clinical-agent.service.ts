@@ -22,13 +22,29 @@ import {
   tokens,
 } from './routine-action-markers';
 
+export interface ClinicalMediaAttachment {
+  /** Data URL JPEG/WebP/PNG optimizada en cliente (<= ~180 KB para mínimo gasto de tokens) */
+  dataUrl: string;
+  kind: 'photo' | 'collage' | 'video_storyboard';
+  label?: string;
+  frameCount?: number;
+  durationSec?: number;
+}
+
 export interface SendClinicalAgentMessageDto {
   message: string;
+  attachment?: ClinicalMediaAttachment;
+}
+
+interface InlineImagePart {
+  mimeType: string;
+  base64Data: string;
 }
 
 interface ChatTurn {
   role: 'user' | 'model';
   content: string;
+  inlineImage?: InlineImagePart;
 }
 
 interface ModelReply {
@@ -64,6 +80,18 @@ const GEMINI_MODELS = [
   'gemini-3.5-flash-lite',
   'gemini-3.1-flash-lite',
   'gemini-2.5-flash',
+  'gemini-2.5-flash-lite',
+];
+
+/**
+ * Orden optimizado para visión multimodal: gemini-2.5-flash responde en <1.5 s
+ * de forma muy estable con imágenes y evita picos 503 de modelos preview.
+ */
+const GEMINI_VISION_MODELS = [
+  'gemini-2.5-flash',
+  'gemini-3.5-flash',
+  'gemini-3.6-flash',
+  'gemini-3.5-flash-lite',
   'gemini-2.5-flash-lite',
 ];
 
@@ -114,25 +142,123 @@ export class ClinicalAgentService implements OnModuleInit {
     );
   }
 
+  // ─── Helpers de Visión Ultra-Ligera ("Ver 1 vez, recordar en texto") ───
+
+  private parseInlineImage(
+    attachment?: ClinicalMediaAttachment,
+  ): InlineImagePart | undefined {
+    if (!attachment?.dataUrl || typeof attachment.dataUrl !== 'string') {
+      return undefined;
+    }
+    const raw = attachment.dataUrl.trim();
+    // Protección dura contra payloads crudos sin optimizar (> 2.8 MB base64)
+    if (raw.length > 2_800_000) {
+      this.logger.warn(
+        `⚠️ Adjunto visual excedió 2.8 MB (${Math.round(raw.length / 1024)} KB); ignorando bytes crudos.`,
+      );
+      return undefined;
+    }
+    const match = raw.match(
+      /^data:(image\/(?:jpeg|jpg|png|webp));base64,([A-Za-z0-9+/=]+)$/i,
+    );
+    if (!match) return undefined;
+    const mimeType =
+      match[1].toLowerCase() === 'image/jpg'
+        ? 'image/jpeg'
+        : match[1].toLowerCase();
+    return {
+      mimeType,
+      base64Data: match[2],
+    };
+  }
+
+  private resolveEffectiveUserMessage(
+    userMessage: string,
+    attachment?: ClinicalMediaAttachment,
+  ): string {
+    const trimmed = (userMessage ?? '').trim();
+    if (trimmed) return trimmed;
+    if (!attachment) return '';
+    if (attachment.kind === 'video_storyboard') {
+      return 'Evalúa biomecánicamente esta secuencia de fotogramas clave del ejercicio (rango de movimiento, alineación articular, control y correcciones puntuales).';
+    }
+    if (attachment.kind === 'collage') {
+      return 'Evalúa clínicamente esta lámina multi-ángulo (postura, simetría, proporciones musculares y composición corporal estimada).';
+    }
+    return 'Evalúa clínicamente esta imagen física/postural y dime los hallazgos clave y recomendaciones para su proceso.';
+  }
+
+  private formatStoredUserMessage(
+    effectiveMessage: string,
+    attachment?: ClinicalMediaAttachment,
+  ): string {
+    if (!attachment) return effectiveMessage;
+    const label = attachment.label?.trim();
+    if (attachment.kind === 'video_storyboard') {
+      const frames = attachment.frameCount ?? 6;
+      const dur = attachment.durationSec
+        ? ` · ${attachment.durationSec.toFixed(1)}s`
+        : '';
+      return `🎬 [Video Biomecánico Analizado: Storyboard ${frames} fotogramas${dur}${label ? ` · ${label}` : ''}]\n${effectiveMessage}`;
+    }
+    if (attachment.kind === 'collage') {
+      const frames = attachment.frameCount ?? 2;
+      return `🧩 [Collage Clínico Analizado: ${frames} fotos en 1 lámina${label ? ` · ${label}` : ''}]\n${effectiveMessage}`;
+    }
+    return `📷 [Foto Clínica Analizada${label ? `: ${label}` : ''}]\n${effectiveMessage}`;
+  }
+
+  private buildVisualProtocolAddendum(
+    attachment?: ClinicalMediaAttachment,
+  ): string {
+    if (!attachment) return '';
+    if (attachment.kind === 'video_storyboard') {
+      const frames = attachment.frameCount ?? 6;
+      return `\n\n4. PROTOCOLO DE VISIÓN BIOMECÁNICA (STORYBOARD DE VIDEO EN ${frames} CUADROS):
+- El entrenador adjuntó una lámina cronológica numerada (#1 al #${frames}) con los fotogramas clave de un video real del ejercicio.
+- Evalúa cuadro por cuadro: setup inicial, control excéntrico, profundidad/ROM en el punto más bajo, alineación articular (rodilla/cadera/columna/escápula), punto crítico y bloqueo.
+- Cita el número de cuadro exacto (#1..#${frames}) donde detectes fortalezas o compensaciones y da máximo 2-3 correcciones técnicas claras.
+- Al final incluye una línea breve "**📌 Síntesis Visual:** ..." (máx. 25 palabras) para que los hallazgos queden guardados en texto en la memoria del chat sin reenviar la imagen.`;
+    }
+    return `\n\n4. PROTOCOLO DE EVALUACIÓN VISUAL FÍSICA / POSTURAL:
+- El entrenador adjuntó una lámina visual optimizada (${attachment.kind === 'collage' ? 'collage comparativo multi-ángulo' : 'fotografía clínica/física'}).
+- Analiza con ojo clínico deportivo: postura y alineación (pelvis, cintura escapular, simetría), proporciones musculares, grupos prioritarios y composición visual estimada según lo que pregunte el entrenador.
+- Al final incluye una línea breve "**📌 Síntesis Visual:** ..." (máx. 25 palabras) para conservar los hallazgos clave en texto en el historial sin reenviar bytes de imagen en turnos futuros.`;
+  }
+
   // ─── Chat General del Entrenador ────────────────────────────────────────
 
   async processTrainerMessage(
     trainerId: string,
     userMessage: string,
     signal?: AbortSignal,
+    attachment?: ClinicalMediaAttachment,
   ): Promise<{ reply: string; messageId: string | null }> {
-    const generated = await this.generateReply(trainerId, userMessage, signal);
+    const effectiveMessage = this.resolveEffectiveUserMessage(
+      userMessage,
+      attachment,
+    );
+    const generated = await this.generateReply(
+      trainerId,
+      effectiveMessage,
+      signal,
+      attachment,
+    );
 
     if (signal?.aborted) {
       return { reply: '', messageId: null };
     }
 
     const askedAt = new Date();
+    const storedContent = this.formatStoredUserMessage(
+      effectiveMessage,
+      attachment,
+    );
     await this.prisma.dietChatMessage.create({
       data: {
         userId: trainerId,
         role: 'clinical_user',
-        content: userMessage,
+        content: storedContent,
         createdAt: askedAt,
       },
     });
@@ -156,6 +282,7 @@ export class ClinicalAgentService implements OnModuleInit {
     trainerId: string,
     userMessage: string,
     signal?: AbortSignal,
+    attachment?: ClinicalMediaAttachment,
   ): Promise<GeneratedReply> {
     const trainer = await this.prisma.user.findUnique({
       where: { id: trainerId },
@@ -177,12 +304,14 @@ export class ClinicalAgentService implements OnModuleInit {
       this.loadHistory(trainerId, ['clinical_user', 'clinical_ai']),
     ]);
     return this.runValidatedConversation({
-      systemInstruction: context.systemInstruction,
+      systemInstruction:
+        context.systemInstruction + this.buildVisualProtocolAddendum(attachment),
       history,
       userMessage,
       validatorTrainerId: trainerId,
-      contextLabel: `${context.athleteCount} atletas en contexto`,
+      contextLabel: `${context.athleteCount} atletas en contexto${attachment ? ` + ${attachment.kind}` : ''}`,
       signal,
+      attachment,
     });
   }
 
@@ -194,6 +323,7 @@ export class ClinicalAgentService implements OnModuleInit {
     trainerPrivateNotes?: string,
     trainerId?: string,
     signal?: AbortSignal,
+    attachment?: ClinicalMediaAttachment,
   ): Promise<{
     reply: string;
     messageId: string | null;
@@ -222,6 +352,10 @@ export class ClinicalAgentService implements OnModuleInit {
       });
     }
 
+    const effectiveMessage = this.resolveEffectiveUserMessage(
+      trainerMessage,
+      attachment,
+    );
     const effectiveTrainerId = trainerId || athlete.trainerId || athlete.id;
     const [systemInstruction, history] = await Promise.all([
       this.buildAthleteCaseContext(athlete, anamnesis),
@@ -229,13 +363,15 @@ export class ClinicalAgentService implements OnModuleInit {
     ]);
 
     const generated = await this.runValidatedConversation({
-      systemInstruction,
+      systemInstruction:
+        systemInstruction + this.buildVisualProtocolAddendum(attachment),
       history,
-      userMessage: trainerMessage,
+      userMessage: effectiveMessage,
       validatorTrainerId: effectiveTrainerId,
-      contextLabel: `Ficha Técnica de ${athlete.name.trim()}`,
+      contextLabel: `Ficha Técnica de ${athlete.name.trim()}${attachment ? ` + ${attachment.kind}` : ''}`,
       defaultAthlete: { id: athlete.id, name: athlete.name.trim() },
       signal,
+      attachment,
     });
 
     const currentNotes = String(anamnesis.trainerPrivateMemory || '');
@@ -248,11 +384,15 @@ export class ClinicalAgentService implements OnModuleInit {
     }
 
     const askedAt = new Date();
+    const storedContent = this.formatStoredUserMessage(
+      effectiveMessage,
+      attachment,
+    );
     await this.prisma.dietChatMessage.create({
       data: {
         userId: athleteId,
         role: 'clinical_case_user',
-        content: trainerMessage,
+        content: storedContent,
         createdAt: askedAt,
       },
     });
@@ -291,6 +431,7 @@ export class ClinicalAgentService implements OnModuleInit {
     contextLabel: string;
     defaultAthlete?: { id: string; name: string };
     signal?: AbortSignal;
+    attachment?: ClinicalMediaAttachment;
   }): Promise<GeneratedReply> {
     const {
       systemInstruction,
@@ -300,6 +441,7 @@ export class ClinicalAgentService implements OnModuleInit {
       contextLabel,
       defaultAthlete,
       signal,
+      attachment,
     } = params;
 
     if (signal?.aborted) {
@@ -321,10 +463,11 @@ export class ClinicalAgentService implements OnModuleInit {
       };
     }
 
+    const inlineImage = this.parseInlineImage(attachment);
     const deadline = Date.now() + TOTAL_BUDGET_MS;
     const first = await this.callWithFailover(
       systemInstruction,
-      [...history, { role: 'user', content: userMessage }],
+      [...history, { role: 'user', content: userMessage, inlineImage }],
       deadline,
       undefined,
       signal,
@@ -1085,9 +1228,10 @@ ${summary}
 
   // ─── Proveedores de IA ──────────────────────────────────────────────────
 
-  private attempts(): Attempt[] {
+  private attempts(hasVisual = false): Attempt[] {
     const list: Attempt[] = [];
-    for (const model of GEMINI_MODELS) {
+    const geminiOrder = hasVisual ? GEMINI_VISION_MODELS : GEMINI_MODELS;
+    for (const model of geminiOrder) {
       this.geminiKeys.forEach((key, k) =>
         list.push({
           kind: 'gemini',
@@ -1192,7 +1336,8 @@ ${summary}
     }
 
     try {
-      const all = this.attempts();
+      const hasVisual = turns.some((t) => Boolean(t.inlineImage));
+      const all = this.attempts(hasVisual);
       const ordered = preferred
         ? [
             preferred,
@@ -1315,7 +1460,17 @@ ${summary}
     );
     const contents: Content[] = turns.map((t) => ({
       role: t.role,
-      parts: [{ text: t.content }],
+      parts: t.inlineImage
+        ? [
+            { text: t.content },
+            {
+              inlineData: {
+                mimeType: t.inlineImage.mimeType,
+                data: t.inlineImage.base64Data,
+              },
+            },
+          ]
+        : [{ text: t.content }],
     }));
     const effectiveSignal = signal
       ? AbortSignal.any([signal, AbortSignal.timeout(timeout)])
@@ -1354,7 +1509,17 @@ ${summary}
           { role: 'system', content: systemInstruction },
           ...turns.map((t) => ({
             role: t.role === 'model' ? 'assistant' : 'user',
-            content: t.content,
+            content: t.inlineImage
+              ? [
+                  { type: 'text', text: t.content },
+                  {
+                    type: 'image_url',
+                    image_url: {
+                      url: `data:${t.inlineImage.mimeType};base64,${t.inlineImage.base64Data}`,
+                    },
+                  },
+                ]
+              : t.content,
           })),
         ],
       }),

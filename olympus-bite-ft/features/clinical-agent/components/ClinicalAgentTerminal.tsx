@@ -13,6 +13,9 @@ import {
   Zap,
   CheckCheck,
   Square,
+  ImagePlus,
+  Film,
+  X,
 } from 'lucide-react';
 import { toast } from 'react-hot-toast';
 import { cn } from '@/shared/lib/utils';
@@ -23,6 +26,10 @@ import {
   parseRoutineActions,
   type ChatMessage,
 } from '../services/clinical-agent.service';
+import {
+  optimizeClinicalFiles,
+  type OptimizedClinicalMedia,
+} from '../utils/clinical-media-optimizer';
 import { ClinicalRoutineProposalCard } from './ClinicalRoutineProposalCard';
 
 interface ClinicalAgentTerminalProps {
@@ -49,7 +56,12 @@ export function ClinicalAgentTerminal({
   const [loading, setLoading] = useState(false);
   const [fetchingHistory, setFetchingHistory] = useState(true);
   const [batchSignals, setBatchSignals] = useState<Record<string, number>>({});
+  const [pendingMedia, setPendingMedia] =
+    useState<OptimizedClinicalMedia | null>(null);
+  const [optimizingMedia, setOptimizingMedia] = useState(false);
+  const [zoomImageUrl, setZoomImageUrl] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
@@ -94,16 +106,74 @@ export function ClinicalAgentTerminal({
     }
   };
 
-  const handleSend = async (textToSend?: string) => {
-    const query = (textToSend || input).trim();
-    if (!query || loading) return;
+  const handleFilesSelected = async (files: FileList | File[] | null) => {
+    if (!files || files.length === 0) return;
+    setOptimizingMedia(true);
+    try {
+      const optimized = await optimizeClinicalFiles(files);
+      setPendingMedia(optimized);
+      toast.success(
+        optimized.kind === 'video_storyboard'
+          ? `🎬 Video convertido a Storyboard (${optimized.sizeKb} KB · ~${optimized.estimatedTokens} tokens)`
+          : optimized.kind === 'collage'
+            ? `🧩 Collage unificado (${optimized.sizeKb} KB · ~${optimized.estimatedTokens} tokens)`
+            : `📷 Foto optimizada (${optimized.sizeKb} KB · ~${optimized.estimatedTokens} tokens)`,
+      );
+    } catch (err) {
+      toast.error(
+        err instanceof Error
+          ? err.message
+          : 'No se pudo procesar el archivo visual',
+      );
+    } finally {
+      setOptimizingMedia(false);
+      if (fileInputRef.current) {
+        fileInputRef.current.value = '';
+      }
+    }
+  };
 
-    setInput('');
+  const handlePaste = (e: React.ClipboardEvent<HTMLInputElement>) => {
+    const items = e.clipboardData?.items;
+    if (!items) return;
+    const pastedFiles: File[] = [];
+    for (let i = 0; i < items.length; i += 1) {
+      const item = items[i];
+      if (item.type.startsWith('image/') || item.type.startsWith('video/')) {
+        const f = item.getAsFile();
+        if (f) pastedFiles.push(f);
+      }
+    }
+    if (pastedFiles.length > 0) {
+      e.preventDefault();
+      void handleFilesSelected(pastedFiles);
+    }
+  };
+
+  const handleSend = async (textToSend?: string) => {
+    const mediaToSend = textToSend ? null : pendingMedia;
+    const rawQuery = (textToSend || input).trim();
+    if ((!rawQuery && !mediaToSend) || loading || optimizingMedia) return;
+
+    const displayQuery =
+      rawQuery ||
+      (mediaToSend?.kind === 'video_storyboard'
+        ? 'Evalúa biomecánicamente esta secuencia de fotogramas clave del ejercicio.'
+        : mediaToSend?.kind === 'collage'
+          ? 'Evalúa clínicamente esta lámina comparativa multi-ángulo.'
+          : 'Evalúa clínicamente esta imagen física/postural.');
+
+    if (!textToSend) {
+      setInput('');
+      setPendingMedia(null);
+    }
     const tempUserMsg: ChatMessage = {
       id: `temp-${Date.now()}`,
       role: 'user',
-      content: query,
+      content: displayQuery,
       createdAt: new Date().toISOString(),
+      previewDataUrl: mediaToSend?.dataUrl,
+      previewBadge: mediaToSend?.summaryBadge,
     };
 
     setMessages((prev) => [...prev, tempUserMsg]);
@@ -114,8 +184,17 @@ export function ClinicalAgentTerminal({
     try {
       const res = await clinicalAgentService.sendMessage(
         trainerId,
-        query,
+        displayQuery,
         controller.signal,
+        mediaToSend
+          ? {
+              dataUrl: mediaToSend.dataUrl,
+              kind: mediaToSend.kind,
+              label: mediaToSend.label,
+              frameCount: mediaToSend.frameCount,
+              durationSec: mediaToSend.durationSec,
+            }
+          : undefined,
       );
       if (controller.signal.aborted) return;
       const replyContent =
@@ -132,9 +211,12 @@ export function ClinicalAgentTerminal({
 
       setMessages((prev) => [...prev, tempAiMsg]);
     } catch (err) {
-      // Devolver el texto al input para que el coach no lo tenga que reescribir
+      // Devolver el texto y el adjunto al input para que el coach no los pierda
       setMessages((prev) => prev.filter((m) => m.id !== tempUserMsg.id));
-      setInput(query);
+      if (!textToSend) {
+        setInput(rawQuery);
+        if (mediaToSend) setPendingMedia(mediaToSend);
+      }
       const isAborted =
         controller.signal.aborted ||
         (err instanceof DOMException && err.name === 'AbortError');
@@ -300,7 +382,34 @@ export function ClinicalAgentTerminal({
                       )}
                     >
                       {isUser ? (
-                        <div className="whitespace-pre-wrap font-sans">{cleanText}</div>
+                        <div className="space-y-2.5">
+                          {msg.previewDataUrl && (
+                            <div className="space-y-1">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setZoomImageUrl(msg.previewDataUrl || null)
+                                }
+                                className="block overflow-hidden rounded-xl border border-cyan-400/30 bg-black/50 hover:border-cyan-400/70 transition cursor-pointer"
+                              >
+                                {/* eslint-disable-next-line @next/next/no-img-element */}
+                                <img
+                                  src={msg.previewDataUrl}
+                                  alt="Adjunto clínico optimizado"
+                                  className="max-h-48 w-auto object-contain"
+                                />
+                              </button>
+                              {msg.previewBadge && (
+                                <span className="inline-block text-[10px] font-mono text-cyan-300/90">
+                                  {msg.previewBadge}
+                                </span>
+                              )}
+                            </div>
+                          )}
+                          <div className="whitespace-pre-wrap font-sans">
+                            {cleanText}
+                          </div>
+                        </div>
                       ) : (
                         <>
                           <div className="prose prose-invert max-w-none text-xs leading-relaxed space-y-2">
@@ -421,22 +530,99 @@ export function ClinicalAgentTerminal({
         )}
       </div>
 
-      {/* ── Input Bar ── */}
-      <div className="relative z-10 p-4 border-t border-white/5 bg-black/40">
+      {/* ── Input Bar + Ultra-Low-Token Photo/Video Optimizer ── */}
+      <div className="relative z-10 p-3.5 sm:p-4 border-t border-white/5 bg-black/40 space-y-2.5">
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept="image/*,video/*"
+          multiple
+          onChange={(e) => void handleFilesSelected(e.target.files)}
+          className="hidden"
+        />
+
+        {optimizingMedia && (
+          <div className="flex items-center gap-2 rounded-xl border border-cyan-500/30 bg-cyan-500/10 px-3 py-2 text-[11px] font-semibold text-cyan-200">
+            <Loader2 className="h-3.5 w-3.5 animate-spin text-cyan-300 shrink-0" />
+            <span>
+              Comprimiendo a lámina clínica ultra-ligera (mínimo consumo de
+              tokens)...
+            </span>
+          </div>
+        )}
+
+        {pendingMedia && !optimizingMedia && (
+          <div className="flex items-center justify-between gap-3 rounded-2xl border border-cyan-500/30 bg-[#0d131f] p-2.5">
+            <div className="flex items-center gap-3 min-w-0">
+              <button
+                type="button"
+                onClick={() => setZoomImageUrl(pendingMedia.dataUrl)}
+                title="Toca para ampliar lámina optimizada"
+                className="relative h-14 w-20 shrink-0 overflow-hidden rounded-xl border border-white/15 bg-black hover:border-cyan-400 transition cursor-pointer"
+              >
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={pendingMedia.dataUrl}
+                  alt="Vista previa optimizada"
+                  className="h-full w-full object-cover"
+                />
+                {pendingMedia.kind === 'video_storyboard' && (
+                  <span className="absolute bottom-1 right-1 rounded bg-black/80 px-1 py-0.5 text-[9px] font-mono font-bold text-cyan-300 flex items-center gap-0.5">
+                    <Film className="h-2.5 w-2.5" /> 6x
+                  </span>
+                )}
+              </button>
+              <div className="min-w-0">
+                <p className="text-xs font-bold text-white truncate">
+                  {pendingMedia.summaryBadge}
+                </p>
+                <p className="text-[10px] text-emerald-300/90 truncate">
+                  ⚡ Ahorro {pendingMedia.savedPct}% · Se envía solo en este
+                  turno y se recuerda en texto (0 reenvíos)
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setPendingMedia(null)}
+              title="Quitar adjunto"
+              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-white/5 hover:bg-rose-500/20 text-white/60 hover:text-rose-300 transition cursor-pointer"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        )}
+
         <form
           onSubmit={(e) => {
             e.preventDefault();
             handleSend();
           }}
-          className="flex items-center gap-2.5 rounded-2xl bg-white/[0.03] border border-white/10 p-1.5 focus-within:border-cyan-500/50 transition-colors"
+          className="flex items-center gap-2 rounded-2xl bg-white/[0.03] border border-white/10 p-1.5 focus-within:border-cyan-500/50 transition-colors"
         >
+          <button
+            type="button"
+            disabled={loading || optimizingMedia}
+            onClick={() => fileInputRef.current?.click()}
+            title="Subir 1-4 fotos (auto-collage) o video de técnica (storyboard de 6 cuadros con ahorro máximo de tokens)"
+            className="flex h-9 px-2.5 items-center justify-center gap-1.5 rounded-xl bg-white/[0.06] hover:bg-cyan-500/20 border border-white/10 hover:border-cyan-400/40 text-cyan-300 text-[11px] font-bold transition-all active:scale-95 disabled:opacity-40 cursor-pointer shrink-0"
+          >
+            <ImagePlus className="h-4 w-4" />
+            <span className="hidden sm:inline">Foto / Video</span>
+          </button>
+
           <input
             type="text"
             value={input}
             onChange={(e) => setInput(e.target.value)}
+            onPaste={handlePaste}
             disabled={loading}
-            placeholder="Escribe tu consulta o comando (Ej. Cambia la sentadilla de Carlos por prensa 45°)..."
-            className="flex-1 bg-transparent px-3.5 py-2 text-xs text-white placeholder-white/40 focus:outline-none"
+            placeholder={
+              pendingMedia
+                ? 'Añade contexto opcional (ej. "Sentadilla 80 kg serie 3" o "Frente/Perfil/Espalda") o envía directo...'
+                : 'Escribe tu consulta, pega una foto o adjunta video de técnica...'
+            }
+            className="flex-1 bg-transparent px-2 py-2 text-xs text-white placeholder-white/40 focus:outline-none min-w-0"
           />
 
           {loading ? (
@@ -452,7 +638,7 @@ export function ClinicalAgentTerminal({
           ) : (
             <button
               type="submit"
-              disabled={!input.trim()}
+              disabled={(!input.trim() && !pendingMedia) || optimizingMedia}
               className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-r from-cyan-500 to-teal-500 hover:from-cyan-400 hover:to-teal-400 text-black transition-all active:scale-95 disabled:opacity-40 cursor-pointer shadow-[0_0_12px_rgba(6,182,212,0.3)] shrink-0"
             >
               <Send className="h-4 w-4" />
@@ -460,6 +646,33 @@ export function ClinicalAgentTerminal({
           )}
         </form>
       </div>
+
+      {/* Lightbox para inspeccionar el Collage o Storyboard de 6 fotogramas */}
+      {zoomImageUrl && (
+        <div
+          onClick={() => setZoomImageUrl(null)}
+          className="fixed inset-0 z-[150] flex items-center justify-center bg-black/90 p-4 backdrop-blur-md"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="relative max-h-[92dvh] max-w-4xl overflow-hidden rounded-2xl border border-white/15 bg-[#080b11] p-2 shadow-2xl"
+          >
+            <button
+              type="button"
+              onClick={() => setZoomImageUrl(null)}
+              className="absolute right-3 top-3 z-10 flex h-8 w-8 items-center justify-center rounded-full bg-black/80 border border-white/20 text-white hover:bg-rose-500/30 cursor-pointer"
+            >
+              <X className="h-4 w-4" />
+            </button>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={zoomImageUrl}
+              alt="Lámina clínica ampliada"
+              className="max-h-[86dvh] w-auto rounded-xl object-contain"
+            />
+          </div>
+        </div>
+      )}
     </div>
   );
 }

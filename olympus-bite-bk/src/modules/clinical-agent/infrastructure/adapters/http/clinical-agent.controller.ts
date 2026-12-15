@@ -10,7 +10,10 @@ import {
   HttpStatus,
 } from '@nestjs/common';
 import type { Response } from 'express';
-import { ClinicalAgentService } from '../../../application/services/clinical-agent.service';
+import {
+  ClinicalAgentService,
+  type ClinicalMediaAttachment,
+} from '../../../application/services/clinical-agent.service';
 
 function createAbortSignalOnClose(res: Response): {
   signal: AbortSignal;
@@ -37,15 +40,20 @@ export class ClinicalAgentController {
   @HttpCode(HttpStatus.OK)
   async chat(
     @Param('trainerId') trainerId: string,
-    @Body() dto: { message: string },
+    @Body()
+    dto: {
+      message?: string;
+      attachment?: ClinicalMediaAttachment;
+    },
     @Res({ passthrough: true }) res: Response,
   ) {
     const { signal, cleanup } = createAbortSignalOnClose(res);
     try {
       const { reply, messageId } = await this.agentService.processTrainerMessage(
         trainerId,
-        dto.message,
+        dto.message ?? '',
         signal,
+        dto.attachment,
       );
       return {
         success: true,
@@ -129,8 +137,9 @@ export class ClinicalAgentController {
     @Body()
     dto: {
       trainerId?: string;
-      message: string;
+      message?: string;
       trainerPrivateNotes?: string;
+      attachment?: ClinicalMediaAttachment;
     },
     @Res({ passthrough: true }) res: Response,
   ) {
@@ -138,10 +147,11 @@ export class ClinicalAgentController {
     try {
       const result = await this.agentService.processAthleteCaseMessage(
         athleteId,
-        dto.message,
+        dto.message ?? '',
         dto.trainerPrivateNotes,
         dto.trainerId,
         signal,
+        dto.attachment,
       );
       return {
         success: true,
