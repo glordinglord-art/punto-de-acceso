@@ -141,6 +141,7 @@ function InlineSetDrawer({
       reps: parseInt(exercise.reps?.match(/\d+/)?.[0] || "10", 10),
       rest: exercise.restSeconds ?? 90,
       completed: false,
+      rir: 1,
     }));
   };
 
@@ -178,6 +179,17 @@ function InlineSetDrawer({
     );
   };
 
+  const cycleSetEffort = (index: number) => {
+    setSets((prev) =>
+      prev.map((s, i) => {
+        if (i !== index) return s;
+        const curr = typeof s.rir === "number" ? s.rir : 1;
+        const nextRir = curr >= 3 ? 1 : curr >= 1 ? 0 : 3;
+        return { ...s, rir: nextRir, completed: true };
+      }),
+    );
+  };
+
   const handleSave = async () => {
     const finalSets = sets.map((s) => ({
       ...s,
@@ -212,16 +224,16 @@ function InlineSetDrawer({
                   : "bg-[#0b0d12] border-white/[0.06]",
               )}
             >
-              <div className="col-span-3 flex items-center gap-1.5">
-                <span className="w-5 h-5 rounded-full bg-white/[0.06] text-[10px] font-black text-neutral-300 flex items-center justify-center">
+              <div className="col-span-3 flex items-center gap-1.5 min-w-0">
+                <span className="w-5 h-5 rounded-full bg-white/[0.06] text-[10px] font-black text-neutral-300 flex items-center justify-center shrink-0">
                   {s.set}
                 </span>
-                <span className="text-xs font-bold text-neutral-300">
-                  Serie {s.set}
+                <span className="text-xs font-bold text-neutral-300 truncate">
+                  S{s.set}
                 </span>
               </div>
 
-              <div className="col-span-4 relative">
+              <div className="col-span-3 relative">
                 <input
                   type="number"
                   inputMode="decimal"
@@ -247,9 +259,9 @@ function InlineSetDrawer({
                       updateSet(i, "weight", String(kgVal));
                     }
                   }}
-                  className="w-full rounded-xl bg-[#161922] border border-white/10 px-2.5 py-1.5 text-xs text-center font-bold text-white focus:border-cyan-400 outline-none"
+                  className="w-full rounded-xl bg-[#161922] border border-white/10 px-2 py-1.5 text-xs text-center font-bold text-white focus:border-cyan-400 outline-none"
                 />
-                <span className="absolute right-2 top-1/2 -translate-y-1/2 text-[9px] font-bold text-neutral-500 pointer-events-none">
+                <span className="absolute right-1.5 top-1/2 -translate-y-1/2 text-[8px] font-bold text-neutral-500 pointer-events-none">
                   {weightUnit}
                 </span>
               </div>
@@ -263,17 +275,31 @@ function InlineSetDrawer({
                   onChange={(e) => updateSet(i, "reps", e.target.value)}
                   className="w-full rounded-xl bg-[#161922] border border-white/10 px-2 py-1.5 text-xs text-center font-bold text-white focus:border-cyan-400 outline-none"
                 />
-                <span className="absolute right-1.5 top-1/2 -translate-y-1/2 text-[9px] font-bold text-neutral-500 pointer-events-none">
+                <span className="absolute right-1.5 top-1/2 -translate-y-1/2 text-[8px] font-bold text-neutral-500 pointer-events-none">
                   reps
                 </span>
               </div>
 
-              <div className="col-span-2 flex justify-end">
+              <div className="col-span-3 flex items-center justify-end gap-1">
+                <button
+                  type="button"
+                  onClick={() => cycleSetEffort(i)}
+                  title="Sensación de la serie: Liviana / Exigente / Al límite"
+                  className="h-7 px-1.5 rounded-xl bg-white/[0.04] hover:bg-white/[0.09] border border-white/10 text-[10px] font-bold text-neutral-200 flex items-center gap-0.5 cursor-pointer shrink-0"
+                >
+                  <span>
+                    {(s.rir ?? 1) >= 3
+                      ? "🟢"
+                      : (s.rir ?? 1) <= 0
+                        ? "🔴"
+                        : "🟡"}
+                  </span>
+                </button>
                 <button
                   type="button"
                   onClick={() => toggleSetComplete(i)}
                   className={cn(
-                    "w-7 h-7 rounded-xl flex items-center justify-center border transition-all cursor-pointer",
+                    "w-7 h-7 rounded-xl flex items-center justify-center border transition-all cursor-pointer shrink-0",
                     s.completed
                       ? "bg-emerald-500 border-emerald-400 text-slate-950 font-black"
                       : "bg-white/[0.04] border-white/10 text-neutral-500 hover:text-white",
@@ -357,6 +383,7 @@ interface RoutineListViewProps {
     setNumber: number,
     weight: number | null,
     reps: number | null,
+    rir?: number | null,
   ) => Promise<void>;
   onRemoveLog: (exerciseId: string) => Promise<void>;
 }
@@ -594,7 +621,7 @@ export function RoutineListView({
   ) => {
     for (const s of setsData) {
       if (s.completed || s.weight !== null || s.reps !== null) {
-        await onSaveLog(exercise, s.set, s.weight, s.reps);
+        await onSaveLog(exercise, s.set, s.weight, s.reps, s.rir ?? 1);
       }
     }
   };

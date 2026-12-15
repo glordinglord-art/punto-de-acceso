@@ -60,6 +60,7 @@ interface WorkoutReelsViewProps {
     setNumber: number,
     weight: number | null,
     reps: number | null,
+    rir?: number | null,
   ) => Promise<void>;
 }
 
@@ -101,6 +102,7 @@ interface ReelExerciseSlideProps {
     setNumber: number,
     weightKg: number | null,
     reps: number,
+    rir: number,
   ) => Promise<void>;
   onScrollDelta: (delta: number) => void;
 }
@@ -187,6 +189,9 @@ function ReelExerciseSlide({
       ? Number(existingSet.reps)
       : insight.recommendedReps || parseFirstRepTarget(exercise.reps),
   );
+  const [effortRir, setEffortRir] = useState<number>(() =>
+    typeof existingSet?.rir === "number" ? existingSet.rir : 1,
+  );
 
   useEffect(() => {
     setWeightDisplay(toDisplayWeight(baseKg));
@@ -195,6 +200,7 @@ function ReelExerciseSlide({
         ? Number(existingSet.reps)
         : insight.recommendedReps || parseFirstRepTarget(exercise.reps),
     );
+    setEffortRir(typeof existingSet?.rir === "number" ? existingSet.rir : 1);
   }, [selectedSetIdx, baseKg, existingSet, insight.recommendedReps, exercise.reps, toDisplayWeight]);
 
   const completedCount = loggedSets.filter((s) => s.completed).length;
@@ -234,7 +240,7 @@ function ReelExerciseSlide({
           ? Number((weightDisplay / 2.20462).toFixed(2))
           : weightDisplay
         : null;
-    await onCompleteSet(exercise, setNum, weightKg, repsInput);
+    await onCompleteSet(exercise, setNum, weightKg, repsInput, effortRir);
   };
 
   return (
@@ -296,7 +302,7 @@ function ReelExerciseSlide({
       </div>
 
       {/* ── 2. TIKTOK RIGHT-SIDE FLOATING ACTION RAIL ── */}
-      <div className="absolute right-3 sm:right-5 bottom-[270px] z-30 flex flex-col items-center gap-3.5">
+      <div className="absolute right-3 sm:right-5 bottom-[316px] z-30 flex flex-col items-center gap-3.5">
         {/* Series Completion Ring */}
         <div className="flex flex-col items-center gap-1">
           <div
@@ -520,6 +526,13 @@ function ReelExerciseSlide({
               >
                 <span className="block text-[10px] uppercase tracking-wider leading-none">
                   {isDone ? "✓ " : ""}S{sIdx + 1}
+                  {isDone && typeof log?.rir === "number"
+                    ? log.rir >= 3
+                      ? " · 🟢"
+                      : log.rir <= 0
+                        ? " · 🔴"
+                        : " · 🟡"
+                    : ""}
                 </span>
                 <span className="block text-[11px] font-mono mt-0.5 tabular-nums truncate">
                   {isDone
@@ -617,6 +630,71 @@ function ReelExerciseSlide({
               <Plus className="w-4 h-4" />
             </button>
           </div>
+        </div>
+
+        {/* 1-Tap Effort Sensor (Plain Athlete Spanish, 0 Extra Taps Needed) */}
+        <div className="grid grid-cols-3 gap-1.5">
+          {(
+            [
+              {
+                rirVal: 3,
+                dot: "🟢",
+                label: "Liviana",
+                sub: "Podía 3+ más",
+                activeCls:
+                  "bg-emerald-400/20 border-emerald-400/60 text-emerald-200 shadow-[0_0_14px_rgba(52,211,153,0.2)]",
+              },
+              {
+                rirVal: 1,
+                dot: "🟡",
+                label: "Exigente",
+                sub: "1-2 más",
+                activeCls:
+                  "bg-amber-400/20 border-amber-400/60 text-amber-200 shadow-[0_0_14px_rgba(251,191,36,0.2)]",
+              },
+              {
+                rirVal: 0,
+                dot: "🔴",
+                label: "Al límite",
+                sub: "0 más",
+                activeCls:
+                  "bg-rose-500/22 border-rose-400/65 text-rose-200 shadow-[0_0_14px_rgba(244,63,94,0.22)]",
+              },
+            ] as const
+          ).map((opt) => {
+            const selected =
+              opt.rirVal === 3
+                ? effortRir >= 3
+                : opt.rirVal === 0
+                  ? effortRir <= 0
+                  : effortRir === 1 || effortRir === 2;
+            return (
+              <button
+                key={opt.label}
+                type="button"
+                onClick={() => {
+                  hapticTap();
+                  setEffortRir(opt.rirVal);
+                }}
+                className={cn(
+                  "rounded-xl border px-2 py-1.5 flex items-center justify-center gap-1.5 transition-all active:scale-95 cursor-pointer",
+                  selected
+                    ? opt.activeCls
+                    : "bg-[#111520]/85 border-white/10 text-neutral-400 hover:text-white",
+                )}
+              >
+                <span className="text-xs leading-none">{opt.dot}</span>
+                <span className="text-left leading-tight">
+                  <span className="block text-[11px] font-black tracking-tight">
+                    {opt.label}
+                  </span>
+                  <span className="block text-[9px] font-medium opacity-75">
+                    {opt.sub}
+                  </span>
+                </span>
+              </button>
+            );
+          })}
         </div>
 
         {/* Instant Micro-Reward Pop + Giant 1-Thumb Primary Completion CTA */}
@@ -816,6 +894,7 @@ export function WorkoutReelsView({
     setNumber: number,
     weightKg: number | null,
     reps: number,
+    rir: number,
   ) => {
     const currentSets = getSetsForExercise(exercise.id);
     const wasAlreadyDone = currentSets.some(
@@ -838,7 +917,7 @@ export function WorkoutReelsView({
       }
     }
 
-    await onSaveSet(exercise, setNumber, weightKg, reps);
+    await onSaveSet(exercise, setNumber, weightKg, reps, rir);
     window.dispatchEvent(new CustomEvent("vitalfit:data-updated"));
 
     if (!wasAlreadyDone) {

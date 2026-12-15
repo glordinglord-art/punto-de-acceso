@@ -116,6 +116,7 @@ export class LogWorkoutDto {
     reps: number | null;
     rest: number | null;
     completed: boolean;
+    rir?: number | null;
   }[];
 
   @IsNumber()

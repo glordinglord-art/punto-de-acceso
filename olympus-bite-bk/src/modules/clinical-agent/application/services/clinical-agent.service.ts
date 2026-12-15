@@ -814,7 +814,10 @@ export class ClinicalAgentService implements OnModuleInit {
           const setsStr = Array.isArray(l.setsData)
             ? (l.setsData as any[])
                 .filter((s) => s.completed || s.reps)
-                .map((s) => `${s.weight || 0}kgx${s.reps || 0}`)
+                .map(
+                  (s) =>
+                    `${s.weight || 0}kgx${s.reps || 0}${typeof s.rir === 'number' ? `@RIR${s.rir}` : ''}`,
+                )
                 .join(',')
             : `${l.weight || 0}kgx${l.repsDone || '?'}`;
           return `Sem ${l.weekNumber}: [${setsStr}]${l.observations ? ` (Nota: ${l.observations})` : ''}`;

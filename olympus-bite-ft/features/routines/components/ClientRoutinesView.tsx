@@ -143,6 +143,7 @@ export function ClientRoutinesView({ initialRoutineId, onBack }: ClientRoutinesV
       setNumber: number,
       weight: number | null,
       reps: number | null,
+      rir?: number | null,
     ) => {
       if (!user || !selectedRoutine) return;
       hapticMedium();
@@ -153,9 +154,19 @@ export function ClientRoutinesView({ initialRoutineId, onBack }: ClientRoutinesV
         (l) => l.exerciseId === exercise.id && l.weekNumber === currentWeek,
       );
       const prevSets = existingLog?.setsData ?? [];
+      const prevMatchingSet = prevSets.find((s) => s.set === setNumber);
+      const resolvedRir =
+        rir !== undefined ? rir : (prevMatchingSet?.rir ?? null);
       const updatedSets = [
         ...prevSets.filter((s) => s.set !== setNumber),
-        { set: setNumber, weight, reps, rest: null, completed: true },
+        {
+          set: setNumber,
+          weight,
+          reps,
+          rest: null,
+          completed: true,
+          rir: resolvedRir,
+        },
       ].sort((a, b) => a.set - b.set);
 
       const nowIso = new Date().toISOString();

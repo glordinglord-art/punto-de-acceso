@@ -514,29 +514,35 @@ export function SetLogger({
         <div className="flex flex-col justify-between p-3 rounded-2xl bg-[#090b10] border border-white/[0.06]">
           <div className="flex items-center justify-between mb-1">
             <span className="text-[10px] font-bold uppercase tracking-wider text-neutral-300">
-              🎯 RIR
+              💪 Sensación
             </span>
             <span className="text-[9px] font-semibold text-neutral-500 uppercase">
-              {rir === 0 ? "Al Fallo" : `${rir} reserva`}
+              {rir <= 0 ? "Al límite" : rir >= 3 ? "Liviana" : "Exigente"}
             </span>
           </div>
 
-          <div className="grid grid-cols-4 gap-1 py-0.5">
-            {[0, 1, 2, 3].map((val) => (
+          <div className="grid grid-cols-3 gap-1 py-0.5">
+            {(
+              [
+                { val: 3, label: "🟢 Liviana" },
+                { val: 1, label: "🟡 Exigente" },
+                { val: 0, label: "🔴 Límite" },
+              ] as const
+            ).map((opt) => (
               <button
-                key={val}
+                key={opt.val}
                 type="button"
-                onClick={() => setRir(val)}
+                onClick={() => setRir(opt.val)}
                 className={cn(
-                  "py-2 rounded-xl text-xs font-bold transition-all cursor-pointer border",
-                  rir === val
-                    ? val === 0
+                  "py-2 rounded-xl text-[10px] font-bold transition-all cursor-pointer border",
+                  (opt.val === 3 ? rir >= 3 : opt.val === 0 ? rir <= 0 : rir === 1 || rir === 2)
+                    ? opt.val === 0
                       ? "bg-rose-500 text-white border-rose-400 font-black"
                       : "bg-white text-slate-950 border-white font-black"
                     : "bg-white/[0.04] text-neutral-400 border-white/[0.08] hover:text-white",
                 )}
               >
-                {val === 0 ? "0" : val === 3 ? "3+" : val}
+                {opt.label}
               </button>
             ))}
           </div>

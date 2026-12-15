@@ -6,6 +6,7 @@ export interface SetData {
   reps: number | null;
   rest: number | null;
   completed: boolean;
+  rir?: number | null;
 }
 
 export class WorkoutLog extends BaseEntity {

@@ -29,6 +29,7 @@ export interface SetLogData {
   reps: number | null;
   rest: number | null;
   completed: boolean;
+  rir?: number | null;
 }
 
 export interface WorkoutLog {

@@ -18,6 +18,8 @@ import {
   Droplets,
   Zap,
   ArrowUpRight,
+  Moon,
+  Trophy,
 } from 'lucide-react';
 import { Modal } from '@/shared/components/ui/Modal';
 import { clientsService } from '@/features/clients/services/clients.service';
@@ -74,6 +76,7 @@ export default function ProgressPage() {
   const [meals, setMeals] = useState<Meal[]>([]);
   const [routines, setRoutines] = useState<Routine[]>([]);
   const [workoutLogs, setWorkoutLogs] = useState<WorkoutLog[]>([]);
+  const [allLifetimeLogs, setAllLifetimeLogs] = useState<WorkoutLog[]>([]);
   const [freshUserAnamnesis, setFreshUserAnamnesis] = useState<Record<string, unknown> | null>(null);
 
   // Modales e interacciones
@@ -192,15 +195,23 @@ export default function ProgressPage() {
 
         const active =
           clientRoutines.find((r) => r.isActive) || clientRoutines[0] || null;
-        if (active) {
-          try {
-            const logsRes = await routinesService.getWorkoutLogs(active.id, user.id);
-            if (Array.isArray(logsRes?.data)) {
-              setWorkoutLogs(logsRes.data);
+        if (clientRoutines.length > 0) {
+          const allLogsResults = await Promise.allSettled(
+            clientRoutines.map((r) => routinesService.getWorkoutLogs(r.id, user.id)),
+          );
+          const dedup = new Map<string, WorkoutLog>();
+          allLogsResults.forEach((res, idx) => {
+            if (res.status === 'fulfilled' && Array.isArray(res.value?.data)) {
+              const list = res.value.data;
+              if (active && clientRoutines[idx]?.id === active.id) {
+                setWorkoutLogs(list);
+              }
+              list.forEach((log) => {
+                if (log?.id) dedup.set(log.id, log);
+              });
             }
-          } catch {
-            // Sin logs aún
-          }
+          });
+          setAllLifetimeLogs(Array.from(dedup.values()));
         }
       }
     } catch {
@@ -788,6 +799,112 @@ export default function ProgressPage() {
 
   const selectedMethod = goalMethods[activeMethodId];
 
+  // ══════════════════════════════════════════════════════════════════
+  // 5. TARJETA EMOCIONAL "LO QUE YA CONSTRUISTE · DÍA 1 VS HOY"
+  // ══════════════════════════════════════════════════════════════════
+  const builtJourney = useMemo(() => {
+    const startStr =
+      heroPact.startDate ||
+      (typeof anamnesis.discoveryCompletedAt === 'string'
+        ? anamnesis.discoveryCompletedAt.slice(0, 10)
+        : undefined) ||
+      (user as unknown as { createdAt?: string })?.createdAt?.slice(0, 10);
+
+    const dayNumber = startStr
+      ? Math.max(
+          1,
+          Math.floor(
+            (Date.now() - new Date(startStr).getTime()) / (1000 * 60 * 60 * 24),
+          ) + 1,
+        )
+      : 1;
+
+    const rawDelta = Number((currentWeight - startWeight).toFixed(1));
+    let weightDeltaBadge = 'Punto de partida firme';
+    if (Math.abs(rawDelta) >= 0.1) {
+      if (isSurplusGoal && rawDelta > 0) {
+        weightDeltaBadge = `+${rawDelta} kg ganados`;
+      } else if (isFatLossGoal && rawDelta < 0) {
+        weightDeltaBadge = `${rawDelta} kg logrados`;
+      } else {
+        weightDeltaBadge = `${rawDelta > 0 ? '+' : ''}${rawDelta} kg desde el Día 1`;
+      }
+    }
+
+    const logsSource = allLifetimeLogs.length > 0 ? allLifetimeLogs : workoutLogs;
+    let lifetimeTonnageKg = 0;
+    let lifetimeSets = 0;
+    logsSource.forEach((log) => {
+      if (Array.isArray(log.setsData) && log.setsData.length > 0) {
+        log.setsData.forEach((s) => {
+          if (s.completed || (s.weight && s.reps)) {
+            lifetimeSets += 1;
+            lifetimeTonnageKg += (Number(s.weight) || 0) * (Number(s.reps) || 0);
+          }
+        });
+      } else if (log.weight || log.repsDone) {
+        lifetimeSets += 1;
+        const repsMatch = log.repsDone?.match(/(\d+)/);
+        const reps = repsMatch ? parseInt(repsMatch[1], 10) : 8;
+        lifetimeTonnageKg += (Number(log.weight) || 0) * reps;
+      }
+    });
+    lifetimeTonnageKg = Math.round(lifetimeTonnageKg);
+
+    const sleepRaw = Array.isArray(anamnesis.sleepLogs)
+      ? (anamnesis.sleepLogs as Array<{ date?: string }>)
+      : [];
+    const weekSet = new Set(weekDays.map((w) => w.isoDate));
+    const uniqueSleepDays = new Set<string>();
+    sleepRaw.forEach((s) => {
+      if (s?.date && weekSet.has(s.date)) {
+        uniqueSleepDays.add(s.date);
+      }
+    });
+    const sleepDaysThisWeek = uniqueSleepDays.size;
+
+    const reportsRaw = Array.isArray(anamnesis.weeklyReports)
+      ? (anamnesis.weeklyReports as Array<{
+          weekNumber?: number;
+          trainerName?: string;
+          wins?: string[];
+          summary?: string;
+          trainerNotes?: string;
+        }>)
+      : [];
+    const latestReport =
+      reportsRaw.length > 0 ? reportsRaw[reportsRaw.length - 1] : null;
+    const coachHighlightText =
+      (latestReport?.wins && latestReport.wins[0]) ||
+      latestReport?.summary ||
+      latestReport?.trainerNotes ||
+      null;
+
+    return {
+      dayNumber,
+      weightDeltaBadge,
+      lifetimeTonnageKg,
+      lifetimeSets,
+      sleepDaysThisWeek,
+      coachHighlightText,
+      coachName: latestReport?.trainerName || 'Tu Coach',
+      coachWeekNumber: latestReport?.weekNumber || null,
+    };
+  }, [
+    heroPact.startDate,
+    anamnesis.discoveryCompletedAt,
+    anamnesis.sleepLogs,
+    anamnesis.weeklyReports,
+    user,
+    currentWeight,
+    startWeight,
+    isSurplusGoal,
+    isFatLossGoal,
+    allLifetimeLogs,
+    workoutLogs,
+    weekDays,
+  ]);
+
   const handleSaveProgress = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!user || !weightInput) return;
@@ -879,7 +996,7 @@ export default function ProgressPage() {
               </span>
             </div>
             <p className="text-xs text-neutral-400 mt-0.5">
-              Inteligencia biométrica conectada a tu plan nutricional y rutina
+              Todo lo que has avanzado en tu cuerpo, fuerza, comidas y descanso
             </p>
           </div>
           <button
@@ -891,6 +1008,127 @@ export default function ProgressPage() {
             <span>Registrar Peso</span>
           </button>
         </div>
+
+        {/* ── TARJETA EMOCIONAL: LO QUE YA CONSTRUISTE (DÍA 1 VS HOY) ── */}
+        <section className="relative overflow-hidden rounded-[28px] border border-cyan-400/25 bg-gradient-to-br from-[#111827] via-[#0d121c] to-[#090c12] p-4 sm:p-5 shadow-[0_20px_50px_rgba(0,0,0,0.5)] space-y-3.5">
+          <div className="pointer-events-none absolute -top-16 -right-16 h-44 w-44 rounded-full bg-cyan-400/12 blur-3xl" />
+          <div className="pointer-events-none absolute -bottom-16 -left-16 h-44 w-44 rounded-full bg-emerald-400/10 blur-3xl" />
+
+          {/* Header */}
+          <div className="relative flex items-center justify-between gap-2 flex-wrap">
+            <div className="flex items-center gap-2">
+              <div className="w-8 h-8 rounded-xl bg-amber-400/15 border border-amber-400/35 flex items-center justify-center text-amber-300 shrink-0">
+                <Trophy className="w-4 h-4" />
+              </div>
+              <div>
+                <h2 className="font-display font-black text-sm sm:text-base text-white tracking-tight leading-tight">
+                  Lo Que Ya Construiste
+                </h2>
+                <p className="text-[11px] text-neutral-400 leading-tight">
+                  Tu camino real desde el primer día hasta hoy
+                </p>
+              </div>
+            </div>
+            <span className="px-2.5 py-1 rounded-full bg-cyan-400/15 border border-cyan-400/35 text-[10px] font-mono font-black uppercase tracking-wider text-cyan-300">
+              {builtJourney.dayNumber <= 90
+                ? `Día ${builtJourney.dayNumber} de 90`
+                : `Día ${builtJourney.dayNumber} activo`}
+            </span>
+          </div>
+
+          {/* 3 Real Achievements Grid */}
+          <div className="relative grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+            {/* 1. Día 1 vs Hoy (Peso) */}
+            <div className="rounded-2xl bg-white/[0.04] border border-white/[0.08] p-3.5 flex flex-col justify-between gap-1.5">
+              <div className="flex items-center justify-between gap-1.5">
+                <span className="text-[10px] font-black uppercase tracking-wider text-neutral-400 flex items-center gap-1">
+                  <Scale className="w-3 h-3 text-cyan-300" />
+                  Día 1 ➔ Hoy
+                </span>
+                <span className="px-2 py-0.5 rounded-full bg-emerald-400/15 border border-emerald-400/30 text-[10px] font-bold text-emerald-300">
+                  {builtJourney.weightDeltaBadge}
+                </span>
+              </div>
+              <div className="flex items-baseline gap-1.5">
+                <span className="text-sm font-mono font-bold text-neutral-400">
+                  {startWeight} kg
+                </span>
+                <span className="text-neutral-500 text-xs">➔</span>
+                <span className="text-xl font-display font-black text-white tabular-nums">
+                  {currentWeight} kg
+                </span>
+              </div>
+              <span className="text-[11px] text-neutral-400">
+                Meta de tu etapa: <strong className="text-neutral-200">{targetWeight} kg</strong>
+              </span>
+            </div>
+
+            {/* 2. Todo lo que ya cargaste */}
+            <div className="rounded-2xl bg-white/[0.04] border border-white/[0.08] p-3.5 flex flex-col justify-between gap-1.5">
+              <span className="text-[10px] font-black uppercase tracking-wider text-neutral-400 flex items-center gap-1">
+                <Dumbbell className="w-3 h-3 text-amber-300" />
+                Todo lo que ya cargaste
+              </span>
+              <div className="text-xl font-display font-black text-white tabular-nums">
+                {builtJourney.lifetimeTonnageKg > 0
+                  ? `${builtJourney.lifetimeTonnageKg.toLocaleString('es')} kg`
+                  : builtJourney.lifetimeSets > 0
+                    ? `${builtJourney.lifetimeSets} series`
+                    : 'Listo para empezar'}
+              </div>
+              <span className="text-[11px] text-neutral-400">
+                {builtJourney.lifetimeTonnageKg >= 1000
+                  ? `Equivale a ${(builtJourney.lifetimeTonnageKg / 1000).toFixed(1)} toneladas en ${builtJourney.lifetimeSets} series`
+                  : builtJourney.lifetimeSets > 0
+                    ? `${builtJourney.lifetimeSets} series completadas paso a paso`
+                    : 'Cada serie que completes se suma aquí'}
+              </span>
+            </div>
+
+            {/* 3. Tu descanso esta semana */}
+            <div className="rounded-2xl bg-white/[0.04] border border-white/[0.08] p-3.5 flex flex-col justify-between gap-1.5">
+              <div className="flex items-center justify-between gap-1.5">
+                <span className="text-[10px] font-black uppercase tracking-wider text-neutral-400 flex items-center gap-1">
+                  <Moon className="w-3 h-3 text-indigo-300" />
+                  Tu descanso
+                </span>
+                {builtJourney.sleepDaysThisWeek >= 5 && (
+                  <span className="px-2 py-0.5 rounded-full bg-amber-400/15 border border-amber-400/30 text-[10px] font-bold text-amber-300">
+                    🔥 Gran semana
+                  </span>
+                )}
+              </div>
+              <div className="text-xl font-display font-black text-white tabular-nums">
+                {builtJourney.sleepDaysThisWeek}/7 días
+              </div>
+              <span className="text-[11px] text-neutral-400">
+                {builtJourney.sleepDaysThisWeek >= 5
+                  ? 'Cuidando tu sueño para recuperarte mejor'
+                  : builtJourney.sleepDaysThisWeek >= 1
+                    ? 'Noches registradas esta semana'
+                    : 'Marca tu descanso diario en Inicio'}
+              </span>
+            </div>
+          </div>
+
+          {/* 4. Destacado por tu Coach (cuando hay reporte semanal) */}
+          {builtJourney.coachHighlightText && (
+            <div className="relative rounded-2xl bg-amber-400/[0.08] border border-amber-400/25 px-3.5 py-2.5 flex items-start gap-2.5">
+              <Sparkles className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" />
+              <div className="min-w-0">
+                <span className="block text-[10px] font-black uppercase tracking-wider text-amber-300">
+                  Destacado por {builtJourney.coachName}
+                  {builtJourney.coachWeekNumber
+                    ? ` · Semana ${builtJourney.coachWeekNumber}`
+                    : ''}
+                </span>
+                <p className="text-xs text-neutral-100 leading-snug line-clamp-2 mt-0.5">
+                  &ldquo;{builtJourney.coachHighlightText}&rdquo;
+                </p>
+              </div>
+            </div>
+          )}
+        </section>
 
         {/* ── RESPONSIVE BENTO GRID (1 col en móvil, 12 cols en PC) ── */}
         <div className="space-y-5 lg:space-y-0 lg:grid lg:grid-cols-12 lg:gap-6 items-start">
