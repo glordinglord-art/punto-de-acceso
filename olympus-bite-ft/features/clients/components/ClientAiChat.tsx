@@ -19,6 +19,7 @@ import {
   Save,
   Stethoscope,
   CheckCheck,
+  Square,
 } from "lucide-react";
 import { useConfirm } from "@/shared/contexts/ConfirmContext";
 import { toast } from "react-hot-toast";
@@ -80,6 +81,13 @@ export function ClientAiChat({ client, onAthleteUpdated }: ClientAiChatProps) {
   const [isFetchingHistory, setIsFetchingHistory] = useState(true);
   const [batchSignals, setBatchSignals] = useState<Record<string, number>>({});
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const abortControllerRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    return () => {
+      abortControllerRef.current?.abort();
+    };
+  }, []);
 
   const scrollToBottom = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -179,6 +187,12 @@ export function ClientAiChat({ client, onAthleteUpdated }: ClientAiChatProps) {
     }
   };
 
+  const handleStop = () => {
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+    }
+  };
+
   const handleSend = async (customPrompt?: string) => {
     const userMessage = (customPrompt || input).trim();
     if (!userMessage || isLoading) return;
@@ -190,13 +204,20 @@ export function ClientAiChat({ client, onAthleteUpdated }: ClientAiChatProps) {
       { id: tempUserId, role: "user", content: userMessage },
     ]);
     setIsLoading(true);
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
 
     try {
-      const res = await clinicalAgentService.sendAthleteCaseMessage(client.id, {
-        trainerId: effectiveTrainerId,
-        message: userMessage,
-        trainerPrivateNotes: privateNotes,
-      });
+      const res = await clinicalAgentService.sendAthleteCaseMessage(
+        client.id,
+        {
+          trainerId: effectiveTrainerId,
+          message: userMessage,
+          trainerPrivateNotes: privateNotes,
+        },
+        controller.signal,
+      );
+      if (controller.signal.aborted) return;
       if (res?.data?.trainerPrivateNotes !== undefined) {
         setPrivateNotes(res.data.trainerPrivateNotes);
       }
@@ -212,13 +233,25 @@ export function ClientAiChat({ client, onAthleteUpdated }: ClientAiChatProps) {
         },
       ]);
     } catch (error) {
-      console.error("Clinical Case AI Error:", error);
       setMessages((prev) => prev.filter((m) => m.id !== tempUserId));
-      if (!customPrompt) setInput(userMessage);
-      toast.error(
-        "No se pudo conectar con el Agente Clínico. Tu mensaje sigue en la barra para reintentar.",
-      );
+      setInput(userMessage);
+      const isAborted =
+        controller.signal.aborted ||
+        (error instanceof DOMException && error.name === "AbortError");
+      if (isAborted) {
+        toast("Respuesta detenida. Puedes editar tu consulta y reenviarla.", {
+          icon: "⏹️",
+        });
+      } else {
+        console.error("Clinical Case AI Error:", error);
+        toast.error(
+          "No se pudo conectar con el Agente Clínico. Tu mensaje sigue en la barra para reintentar.",
+        );
+      }
     } finally {
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null;
+      }
       setIsLoading(false);
     }
   };
@@ -464,17 +497,29 @@ export function ClientAiChat({ client, onAthleteUpdated }: ClientAiChatProps) {
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => e.key === "Enter" && handleSend()}
             placeholder={`Debate el caso de ${client.name} o pídele modificar rutina, calorías, agua, sueño, lesiones o metas...`}
-            className="w-full bg-white/5 text-white border border-white/10 focus:border-cyan-500/50 rounded-xl pl-3.5 pr-12 py-3 text-base sm:text-xs focus:outline-none transition-all placeholder-neutral-500"
+            className="w-full bg-white/5 text-white border border-white/10 focus:border-cyan-500/50 rounded-xl pl-3.5 pr-24 py-3 text-base sm:text-xs focus:outline-none transition-all placeholder-neutral-500"
             disabled={isLoading}
           />
-          <button
-            type="button"
-            onClick={() => handleSend()}
-            disabled={!input.trim() || isLoading}
-            className="absolute right-1.5 flex items-center justify-center w-9 h-9 bg-cyan-600 hover:bg-cyan-500 disabled:bg-neutral-800 text-white rounded-lg transition-colors cursor-pointer"
-          >
-            <Send className="w-4 h-4" />
-          </button>
+          {isLoading ? (
+            <button
+              type="button"
+              onClick={handleStop}
+              title="Detener respuesta"
+              className="absolute right-1.5 flex items-center justify-center gap-1 px-2.5 h-9 bg-rose-500/20 hover:bg-rose-500/35 border border-rose-500/45 text-rose-200 text-xs font-bold rounded-lg transition-colors cursor-pointer"
+            >
+              <Square className="w-3.5 h-3.5 fill-current" />
+              <span>Detener</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => handleSend()}
+              disabled={!input.trim()}
+              className="absolute right-1.5 flex items-center justify-center w-9 h-9 bg-cyan-600 hover:bg-cyan-500 disabled:bg-neutral-800 text-white rounded-lg transition-colors cursor-pointer"
+            >
+              <Send className="w-4 h-4" />
+            </button>
+          )}
         </div>
       </div>
     </div>

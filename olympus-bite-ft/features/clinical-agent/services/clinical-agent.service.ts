@@ -274,10 +274,11 @@ export interface ExecuteActionResult {
 }
 
 export const clinicalAgentService = {
-  sendMessage: (trainerId: string, message: string) =>
+  sendMessage: (trainerId: string, message: string, signal?: AbortSignal) =>
     api.post<ApiResponse<{ reply: string; messageId: string | null }>>(
       `/clinical-agent/chat/${trainerId}`,
       { message },
+      { signal },
     ),
 
   getHistory: (trainerId: string) =>
@@ -307,6 +308,7 @@ export const clinicalAgentService = {
       message: string;
       trainerPrivateNotes?: string;
     },
+    signal?: AbortSignal,
   ) =>
     api.post<
       ApiResponse<{
@@ -314,7 +316,7 @@ export const clinicalAgentService = {
         messageId: string | null;
         trainerPrivateNotes: string;
       }>
-    >(`/clinical-agent/athlete/${athleteId}/chat`, payload),
+    >(`/clinical-agent/athlete/${athleteId}/chat`, payload, { signal }),
 
   getAthleteCaseHistory: (athleteId: string) =>
     api.get<

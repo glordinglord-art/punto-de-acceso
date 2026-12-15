@@ -119,8 +119,13 @@ export class ClinicalAgentService implements OnModuleInit {
   async processTrainerMessage(
     trainerId: string,
     userMessage: string,
+    signal?: AbortSignal,
   ): Promise<{ reply: string; messageId: string | null }> {
-    const generated = await this.generateReply(trainerId, userMessage);
+    const generated = await this.generateReply(trainerId, userMessage, signal);
+
+    if (signal?.aborted) {
+      return { reply: '', messageId: null };
+    }
 
     const askedAt = new Date();
     await this.prisma.dietChatMessage.create({
@@ -150,6 +155,7 @@ export class ClinicalAgentService implements OnModuleInit {
   async generateReply(
     trainerId: string,
     userMessage: string,
+    signal?: AbortSignal,
   ): Promise<GeneratedReply> {
     const trainer = await this.prisma.user.findUnique({
       where: { id: trainerId },
@@ -176,6 +182,7 @@ export class ClinicalAgentService implements OnModuleInit {
       userMessage,
       validatorTrainerId: trainerId,
       contextLabel: `${context.athleteCount} atletas en contexto`,
+      signal,
     });
   }
 
@@ -186,6 +193,7 @@ export class ClinicalAgentService implements OnModuleInit {
     trainerMessage: string,
     trainerPrivateNotes?: string,
     trainerId?: string,
+    signal?: AbortSignal,
   ): Promise<{
     reply: string;
     messageId: string | null;
@@ -227,7 +235,17 @@ export class ClinicalAgentService implements OnModuleInit {
       validatorTrainerId: effectiveTrainerId,
       contextLabel: `Ficha Técnica de ${athlete.name.trim()}`,
       defaultAthlete: { id: athlete.id, name: athlete.name.trim() },
+      signal,
     });
+
+    const currentNotes = String(anamnesis.trainerPrivateMemory || '');
+    if (signal?.aborted) {
+      return {
+        reply: '',
+        messageId: null,
+        trainerPrivateNotes: currentNotes,
+      };
+    }
 
     const askedAt = new Date();
     await this.prisma.dietChatMessage.create({
@@ -239,7 +257,6 @@ export class ClinicalAgentService implements OnModuleInit {
       },
     });
 
-    const currentNotes = String(anamnesis.trainerPrivateMemory || '');
     if (!generated.provider) {
       return {
         reply: generated.reply,
@@ -273,6 +290,7 @@ export class ClinicalAgentService implements OnModuleInit {
     validatorTrainerId: string;
     contextLabel: string;
     defaultAthlete?: { id: string; name: string };
+    signal?: AbortSignal;
   }): Promise<GeneratedReply> {
     const {
       systemInstruction,
@@ -281,7 +299,17 @@ export class ClinicalAgentService implements OnModuleInit {
       validatorTrainerId,
       contextLabel,
       defaultAthlete,
+      signal,
     } = params;
+
+    if (signal?.aborted) {
+      return {
+        reply: '',
+        provider: null,
+        invalidActions: [],
+        repaired: false,
+      };
+    }
 
     if (this.geminiKeys.length === 0 && !this.mimoApiKey) {
       return {
@@ -298,7 +326,17 @@ export class ClinicalAgentService implements OnModuleInit {
       systemInstruction,
       [...history, { role: 'user', content: userMessage }],
       deadline,
+      undefined,
+      signal,
     );
+    if (signal?.aborted) {
+      return {
+        reply: '',
+        provider: null,
+        invalidActions: [],
+        repaired: false,
+      };
+    }
     if (!first) {
       return {
         reply:
@@ -317,7 +355,11 @@ export class ClinicalAgentService implements OnModuleInit {
     let problems = await this.validateActions(validatorTrainerId, reply);
     let repaired = false;
 
-    if (problems.length > 0 && Date.now() < deadline - MIN_ATTEMPT_MS) {
+    if (
+      problems.length > 0 &&
+      !signal?.aborted &&
+      Date.now() < deadline - MIN_ATTEMPT_MS
+    ) {
       this.logger.warn(
         `🔧 Acciones no aplicables, pidiendo corrección: ${problems.map((p) => p.reason).join(' | ')}`,
       );
@@ -331,6 +373,7 @@ export class ClinicalAgentService implements OnModuleInit {
         ],
         deadline,
         first.attempt,
+        signal,
       );
       if (fix) {
         const candidate = normalizeActionFormat(fix.text, defaultAthlete);
@@ -1134,12 +1177,17 @@ ${summary}
     turns: ChatTurn[],
     deadline: number,
     preferred?: Attempt,
+    signal?: AbortSignal,
   ): Promise<ModelReply | null> {
+    if (signal?.aborted) return null;
     const acquired = await this.acquireAiSlot(deadline);
-    if (!acquired) {
-      this.logger.warn(
-        '⏳ Cola concurrente de IA llena hasta agotar presupuesto de tiempo.',
-      );
+    if (!acquired || signal?.aborted) {
+      if (acquired) this.releaseAiSlot();
+      if (!signal?.aborted) {
+        this.logger.warn(
+          '⏳ Cola concurrente de IA llena hasta agotar presupuesto de tiempo.',
+        );
+      }
       return null;
     }
 
@@ -1156,6 +1204,10 @@ ${summary}
 
       const allCooling = ordered.every((a) => this.isCoolingDown(a));
       for (const attempt of ordered) {
+        if (signal?.aborted) {
+          this.logger.log('🛑 Solicitud al Director Clínico detenida por el entrenador.');
+          return null;
+        }
         if (!allCooling && this.isCoolingDown(attempt)) continue;
         const remaining = deadline - Date.now();
         if (remaining < MIN_ATTEMPT_MS) break;
@@ -1169,14 +1221,26 @@ ${summary}
                   systemInstruction,
                   turns,
                   timeout,
+                  signal,
                 )
-              : await this.callMimo(attempt, systemInstruction, turns, timeout);
+              : await this.callMimo(
+                  attempt,
+                  systemInstruction,
+                  turns,
+                  timeout,
+                  signal,
+                );
+          if (signal?.aborted) return null;
           if (!text.trim()) throw new Error('respuesta vacía');
           this.logger.log(
             `🩺 [${attempt.label}] respondió en ${((Date.now() - startedAt) / 1000).toFixed(1)} s`,
           );
           return { text, provider: attempt.label, attempt };
         } catch (err) {
+          if (signal?.aborted) {
+            this.logger.log('🛑 Solicitud al Director Clínico cancelada en curso.');
+            return null;
+          }
           const msg = err instanceof Error ? err.message : String(err);
           // Micro-reintento con jitter ante 429/503 transitorios antes de penalizar el proveedor
           if (
@@ -1186,6 +1250,7 @@ ${summary}
             await new Promise((r) =>
               setTimeout(r, 350 + Math.floor(Math.random() * 550)),
             );
+            if (signal?.aborted) return null;
             try {
               const retryTimeout = Math.min(
                 MAX_ATTEMPT_MS,
@@ -1198,13 +1263,16 @@ ${summary}
                       systemInstruction,
                       turns,
                       retryTimeout,
+                      signal,
                     )
                   : await this.callMimo(
                       attempt,
                       systemInstruction,
                       turns,
                       retryTimeout,
+                      signal,
                     );
+              if (signal?.aborted) return null;
               if (retryText.trim()) {
                 this.logger.log(
                   `🩺 [${attempt.label}] respondió tras micro-reintento en ${((Date.now() - startedAt) / 1000).toFixed(1)} s`,
@@ -1212,6 +1280,7 @@ ${summary}
                 return { text: retryText, provider: attempt.label, attempt };
               }
             } catch {
+              if (signal?.aborted) return null;
               // Continúa al siguiente proveedor en la cadena de failover
             }
           }
@@ -1233,6 +1302,7 @@ ${summary}
     systemInstruction: string,
     turns: ChatTurn[],
     timeout: number,
+    signal?: AbortSignal,
   ): Promise<string> {
     const genAI = new GoogleGenerativeAI(attempt.key!);
     const model = genAI.getGenerativeModel(
@@ -1247,7 +1317,13 @@ ${summary}
       role: t.role,
       parts: [{ text: t.content }],
     }));
-    const result = await model.generateContent({ contents });
+    const effectiveSignal = signal
+      ? AbortSignal.any([signal, AbortSignal.timeout(timeout)])
+      : AbortSignal.timeout(timeout);
+    const result = await model.generateContent(
+      { contents },
+      { timeout, signal: effectiveSignal },
+    );
     const candidate = result.response.candidates?.[0];
     if (candidate?.finishReason === FinishReason.MAX_TOKENS) {
       throw new Error('respuesta truncada por longitud');
@@ -1260,7 +1336,11 @@ ${summary}
     systemInstruction: string,
     turns: ChatTurn[],
     timeout: number,
+    signal?: AbortSignal,
   ): Promise<string> {
+    const effectiveSignal = signal
+      ? AbortSignal.any([signal, AbortSignal.timeout(timeout)])
+      : AbortSignal.timeout(timeout);
     const response = await fetch(`${this.mimoBaseUrl}/chat/completions`, {
       method: 'POST',
       headers: {
@@ -1278,7 +1358,7 @@ ${summary}
           })),
         ],
       }),
-      signal: AbortSignal.timeout(timeout),
+      signal: effectiveSignal,
     });
     if (!response.ok) {
       throw new Error(

@@ -12,6 +12,7 @@ import {
   User as UserIcon,
   Zap,
   CheckCheck,
+  Square,
 } from 'lucide-react';
 import { toast } from 'react-hot-toast';
 import { cn } from '@/shared/lib/utils';
@@ -49,6 +50,13 @@ export function ClinicalAgentTerminal({
   const [fetchingHistory, setFetchingHistory] = useState(true);
   const [batchSignals, setBatchSignals] = useState<Record<string, number>>({});
   const scrollRef = useRef<HTMLDivElement>(null);
+  const abortControllerRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    return () => {
+      abortControllerRef.current?.abort();
+    };
+  }, []);
 
   const scrollToBottom = () => {
     if (scrollRef.current) {
@@ -80,6 +88,12 @@ export function ClinicalAgentTerminal({
     scrollToBottom();
   }, [messages, loading]);
 
+  const handleStop = () => {
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+    }
+  };
+
   const handleSend = async (textToSend?: string) => {
     const query = (textToSend || input).trim();
     if (!query || loading) return;
@@ -94,9 +108,16 @@ export function ClinicalAgentTerminal({
 
     setMessages((prev) => [...prev, tempUserMsg]);
     setLoading(true);
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
 
     try {
-      const res = await clinicalAgentService.sendMessage(trainerId, query);
+      const res = await clinicalAgentService.sendMessage(
+        trainerId,
+        query,
+        controller.signal,
+      );
+      if (controller.signal.aborted) return;
       const replyContent =
         res?.data?.reply || 'Respuesta generada por el Director Clínico.';
 
@@ -110,12 +131,24 @@ export function ClinicalAgentTerminal({
       };
 
       setMessages((prev) => [...prev, tempAiMsg]);
-    } catch {
+    } catch (err) {
       // Devolver el texto al input para que el coach no lo tenga que reescribir
       setMessages((prev) => prev.filter((m) => m.id !== tempUserMsg.id));
       setInput(query);
-      toast.error('No se pudo comunicar con el Director Clínico IA');
+      const isAborted =
+        controller.signal.aborted ||
+        (err instanceof DOMException && err.name === 'AbortError');
+      if (isAborted) {
+        toast('Respuesta detenida. Puedes editar tu mensaje y reenviarlo.', {
+          icon: '⏹️',
+        });
+      } else {
+        toast.error('No se pudo comunicar con el Director Clínico IA');
+      }
     } finally {
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null;
+      }
       setLoading(false);
     }
   };
@@ -406,17 +439,25 @@ export function ClinicalAgentTerminal({
             className="flex-1 bg-transparent px-3.5 py-2 text-xs text-white placeholder-white/40 focus:outline-none"
           />
 
-          <button
-            type="submit"
-            disabled={loading || !input.trim()}
-            className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-r from-cyan-500 to-teal-500 hover:from-cyan-400 hover:to-teal-400 text-black transition-all active:scale-95 disabled:opacity-40 cursor-pointer shadow-[0_0_12px_rgba(6,182,212,0.3)]"
-          >
-            {loading ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
-            ) : (
+          {loading ? (
+            <button
+              type="button"
+              onClick={handleStop}
+              title="Detener respuesta"
+              className="flex h-9 px-3 items-center justify-center gap-1.5 rounded-xl bg-rose-500/20 hover:bg-rose-500/35 border border-rose-500/45 text-rose-200 text-xs font-bold transition-all active:scale-95 cursor-pointer shrink-0"
+            >
+              <Square className="h-3.5 w-3.5 fill-current" />
+              <span>Detener</span>
+            </button>
+          ) : (
+            <button
+              type="submit"
+              disabled={!input.trim()}
+              className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-r from-cyan-500 to-teal-500 hover:from-cyan-400 hover:to-teal-400 text-black transition-all active:scale-95 disabled:opacity-40 cursor-pointer shadow-[0_0_12px_rgba(6,182,212,0.3)] shrink-0"
+            >
               <Send className="h-4 w-4" />
-            )}
-          </button>
+            </button>
+          )}
         </form>
       </div>
     </div>

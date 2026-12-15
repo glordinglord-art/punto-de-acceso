@@ -30,10 +30,11 @@ type RequestOptions = {
   method?: string;
   body?: unknown;
   headers?: Record<string, string>;
+  signal?: AbortSignal;
 };
 
 async function request<T>(endpoint: string, options: RequestOptions = {}): Promise<T> {
-  const { method = 'GET', body, headers = {} } = options;
+  const { method = 'GET', body, headers = {}, signal } = options;
 
   const token = typeof window !== 'undefined' ? localStorage.getItem('ob_token') : null;
 
@@ -44,6 +45,7 @@ async function request<T>(endpoint: string, options: RequestOptions = {}): Promi
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...headers,
     },
+    ...(signal ? { signal } : {}),
   };
 
   if (body) {
@@ -61,12 +63,14 @@ async function request<T>(endpoint: string, options: RequestOptions = {}): Promi
 }
 
 export const api = {
-  get: <T>(endpoint: string) => request<T>(endpoint),
-  post: <T>(endpoint: string, body: unknown) =>
-    request<T>(endpoint, { method: 'POST', body }),
-  put: <T>(endpoint: string, body: unknown) =>
-    request<T>(endpoint, { method: 'PUT', body }),
-  patch: <T>(endpoint: string, body: unknown) =>
-    request<T>(endpoint, { method: 'PATCH', body }),
-  delete: <T>(endpoint: string) => request<T>(endpoint, { method: 'DELETE' }),
+  get: <T>(endpoint: string, options?: { signal?: AbortSignal }) =>
+    request<T>(endpoint, { signal: options?.signal }),
+  post: <T>(endpoint: string, body: unknown, options?: { signal?: AbortSignal }) =>
+    request<T>(endpoint, { method: 'POST', body, signal: options?.signal }),
+  put: <T>(endpoint: string, body: unknown, options?: { signal?: AbortSignal }) =>
+    request<T>(endpoint, { method: 'PUT', body, signal: options?.signal }),
+  patch: <T>(endpoint: string, body: unknown, options?: { signal?: AbortSignal }) =>
+    request<T>(endpoint, { method: 'PATCH', body, signal: options?.signal }),
+  delete: <T>(endpoint: string, options?: { signal?: AbortSignal }) =>
+    request<T>(endpoint, { method: 'DELETE', signal: options?.signal }),
 };

@@ -5,10 +5,29 @@ import {
   Delete,
   Param,
   Body,
+  Res,
   HttpCode,
   HttpStatus,
 } from '@nestjs/common';
+import type { Response } from 'express';
 import { ClinicalAgentService } from '../../../application/services/clinical-agent.service';
+
+function createAbortSignalOnClose(res: Response): {
+  signal: AbortSignal;
+  cleanup: () => void;
+} {
+  const controller = new AbortController();
+  const onClose = () => {
+    if (!res.writableFinished) {
+      controller.abort();
+    }
+  };
+  res.on('close', onClose);
+  return {
+    signal: controller.signal,
+    cleanup: () => res.off('close', onClose),
+  };
+}
 
 @Controller('clinical-agent')
 export class ClinicalAgentController {
@@ -19,15 +38,22 @@ export class ClinicalAgentController {
   async chat(
     @Param('trainerId') trainerId: string,
     @Body() dto: { message: string },
+    @Res({ passthrough: true }) res: Response,
   ) {
-    const { reply, messageId } = await this.agentService.processTrainerMessage(
-      trainerId,
-      dto.message,
-    );
-    return {
-      success: true,
-      data: { reply, messageId },
-    };
+    const { signal, cleanup } = createAbortSignalOnClose(res);
+    try {
+      const { reply, messageId } = await this.agentService.processTrainerMessage(
+        trainerId,
+        dto.message,
+        signal,
+      );
+      return {
+        success: true,
+        data: { reply, messageId },
+      };
+    } finally {
+      cleanup();
+    }
   }
 
   @Post('apply-adjustment/:trainerId')
@@ -106,17 +132,24 @@ export class ClinicalAgentController {
       message: string;
       trainerPrivateNotes?: string;
     },
+    @Res({ passthrough: true }) res: Response,
   ) {
-    const res = await this.agentService.processAthleteCaseMessage(
-      athleteId,
-      dto.message,
-      dto.trainerPrivateNotes,
-      dto.trainerId,
-    );
-    return {
-      success: true,
-      data: res,
-    };
+    const { signal, cleanup } = createAbortSignalOnClose(res);
+    try {
+      const result = await this.agentService.processAthleteCaseMessage(
+        athleteId,
+        dto.message,
+        dto.trainerPrivateNotes,
+        dto.trainerId,
+        signal,
+      );
+      return {
+        success: true,
+        data: result,
+      };
+    } finally {
+      cleanup();
+    }
   }
 
   @Get('athlete/:athleteId/history')
