@@ -855,7 +855,10 @@ export class UsersController {
 
     const existingLinks = await (this.prisma.trainerColleague as any).findMany({
       where: {
-        OR: [{ trainerAId: trainerId }, { trainerBId: trainerId }],
+        OR: [
+          { trainerAId: trainerId },
+          { trainerBId: trainerId, mode: 'bidirectional' },
+        ],
       },
     });
 
