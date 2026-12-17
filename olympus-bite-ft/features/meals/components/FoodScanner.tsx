@@ -7,7 +7,7 @@ import { Card } from "@/shared/components/ui/Card";
 import { mealsService } from "@/features/meals/services/meals.service";
 import { MEAL_TYPES } from "@/shared/lib/constants";
 import { FITNESS_GOALS, GOAL_RATING_CONFIG } from "../types/meals.types";
-import type { FoodAnalysis, FitnessGoal } from "../types/meals.types";
+import type { FoodAnalysis, FitnessGoal, Meal } from "../types/meals.types";
 import { useAuth } from "@/features/auth/hooks/useAuth";
 import { getLocalDateString, localDateToISO } from "@/shared/lib/utils";
 import {
@@ -107,8 +107,57 @@ export function FoodScanner({
   const [proteinPortion, setProteinPortion] = useState<string | null>(null);
   const [carbPortion, setCarbPortion] = useState<string | null>(null);
   const [fatPortion, setFatPortion] = useState<string | null>(null);
-  const [portionMultiplier, setPortionMultiplier] = useState<0.75 | 1 | 1.25>(1);
+  const [portionMultiplier, setPortionMultiplier] = useState<0.75 | 1 | 1.25 | 1.5>(1);
   const [extraFatKcal, setExtraFatKcal] = useState<0 | 45 | 120>(0);
+  const [recentMeals, setRecentMeals] = useState<Meal[]>([]);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!userId) return;
+    mealsService
+      .getByUser(userId)
+      .then((res) => {
+        if (cancelled || !Array.isArray(res?.data)) return;
+        const seen = new Set<string>();
+        const unique: Meal[] = [];
+        for (const m of res.data) {
+          const key = (m.name || "").toLowerCase().trim();
+          if (!key || seen.has(key) || !m.calories) continue;
+          seen.add(key);
+          unique.push(m);
+          if (unique.length >= 6) break;
+        }
+        setRecentMeals(unique);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [userId]);
+
+  const handleSelectFrequentMeal = (meal: Meal) => {
+    setAnalysis({
+      foods: Array.isArray(meal.foods) ? meal.foods : [meal.name],
+      description: meal.description || meal.name,
+      nutritionalInfo: {
+        calories: meal.calories || 0,
+        protein: meal.protein || 0,
+        carbs: meal.carbs || 0,
+        fat: meal.fat || 0,
+        fiber: meal.fiber || 0,
+        sugar: meal.sugar || 0,
+      },
+      confidence: 1,
+      recommendation:
+        meal.recommendation ||
+        "Comida frecuente cargada al instante. Ajusta el tamaño de tu porción de hoy abajo si comiste más o menos.",
+      goalRating: meal.goalRating || "buena",
+    });
+    setScanName(meal.name);
+    setPortionMultiplier(1);
+    setExtraFatKcal(0);
+    setImagesBase64([]);
+  };
 
   const [voiceTranscript, setVoiceTranscript] = useState("");
   const [freeNotes, setFreeNotes] = useState("");
@@ -682,6 +731,36 @@ export function FoodScanner({
   /* ─── 4. Scan mode ─────────────────────────── */
   return (
     <div className="space-y-4 py-1 animate-in fade-in duration-300 text-white">
+      {/* ⚡ 2-Tap Frequent Meal Repeat (0 AI tokens, instant portion calibration) */}
+      {!analysis && recentMeals.length > 0 && (
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between px-0.5">
+            <span className="text-[11px] font-bold font-condensed tracking-wider uppercase text-emerald-300 flex items-center gap-1.5">
+              <span>⚡ Repetir comida frecuente</span>
+            </span>
+            <span className="text-[10px] text-neutral-400">
+              1 toque + ajusta porción
+            </span>
+          </div>
+          <div className="flex items-center gap-2 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            {recentMeals.map((m) => (
+              <button
+                key={m.id}
+                type="button"
+                onClick={() => handleSelectFrequentMeal(m)}
+                className="shrink-0 rounded-2xl border border-white/10 bg-white/[0.04] hover:bg-emerald-500/15 hover:border-emerald-400/40 px-3 py-2 text-left transition-all active:scale-95 cursor-pointer max-w-[190px]"
+              >
+                <span className="block text-xs font-bold text-white truncate">
+                  {m.name}
+                </span>
+                <span className="block text-[10px] font-mono text-emerald-300">
+                  {m.calories} kcal · {m.protein}g P
+                </span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
       <div className="flex items-center justify-between gap-2">
         <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-cyan-300">
           <Sparkles className="w-3.5 h-3.5 text-cyan-400" />
@@ -1040,12 +1119,13 @@ export function FoodScanner({
                   ⚡ Ajuste rápido de porción ({adjustedNutrition?.calories ?? analysis.nutritionalInfo.calories} kcal)
                 </span>
               </div>
-              <div className="grid grid-cols-3 gap-1.5">
+              <div className="grid grid-cols-4 gap-1.5">
                 {(
                   [
                     { val: 0.75, label: "Pequeña", sub: "-25%" },
                     { val: 1, label: "Normal", sub: "100%" },
                     { val: 1.25, label: "Grande", sub: "+25%" },
+                    { val: 1.5, label: "Doble", sub: "+50%" },
                   ] as const
                 ).map((opt) => (
                   <button
