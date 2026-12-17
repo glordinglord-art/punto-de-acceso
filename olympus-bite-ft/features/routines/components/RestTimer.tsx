@@ -3,7 +3,7 @@
 import { useEffect, useRef } from "react";
 import { FastForward } from "lucide-react";
 
-const RADIUS = 48;
+const RADIUS = 60;
 const CIRCUMFERENCE = 2 * Math.PI * RADIUS;
 
 function beep() {
@@ -50,21 +50,21 @@ export function RestTimer({
     <div className="flex flex-col items-center justify-center gap-4 py-6 px-4 rounded-3xl bg-gradient-to-b from-white/[0.08] to-black/60 border border-white/12 backdrop-blur-2xl shadow-2xl animate-in zoom-in-95 duration-300 w-full max-w-sm mx-auto">
       {/* Timer Circular Ring */}
       <div className="relative flex items-center justify-center">
-        <svg width="120" height="120" viewBox="0 0 120 120" className="-rotate-90">
+        <svg width="148" height="148" viewBox="0 0 148 148" className="-rotate-90">
           <circle
-            cx="60"
-            cy="60"
+            cx="74"
+            cy="74"
             r={RADIUS}
             fill="none"
-            strokeWidth="7"
+            strokeWidth="8"
             className="stroke-white/10"
           />
           <circle
-            cx="60"
-            cy="60"
+            cx="74"
+            cy="74"
             r={RADIUS}
             fill="none"
-            strokeWidth="7"
+            strokeWidth="8"
             strokeLinecap="round"
             className="stroke-amber-500 transition-all duration-700 ease-linear shadow-[0_0_15px_rgba(245,158,11,0.5)]"
             strokeDasharray={CIRCUMFERENCE}
@@ -72,10 +72,10 @@ export function RestTimer({
           />
         </svg>
         <div className="absolute inset-0 flex flex-col items-center justify-center">
-          <span className="text-3xl font-black text-white tabular-nums tracking-tight">
+          <span className="text-4xl font-black text-white tabular-nums tracking-tight">
             {mm}:{ss}
           </span>
-          <span className="text-[10px] font-extrabold uppercase tracking-widest text-amber-400">
+          <span className="text-[11px] font-extrabold uppercase tracking-widest text-amber-400 mt-0.5">
             Descanso
           </span>
         </div>

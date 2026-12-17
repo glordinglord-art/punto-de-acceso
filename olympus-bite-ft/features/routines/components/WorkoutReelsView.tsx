@@ -1055,33 +1055,42 @@ export function WorkoutReelsView({
             initial={{ y: -30, opacity: 0, scale: 0.9 }}
             animate={{ y: 0, opacity: 1, scale: 1 }}
             exit={{ y: -30, opacity: 0, scale: 0.9 }}
-            className="fixed top-[74px] left-1/2 -translate-x-1/2 z-50 flex items-center gap-2.5 px-4 py-2 rounded-full bg-[#0d1320]/95 border border-cyan-400/50 shadow-[0_12px_35px_rgba(0,240,255,0.28)] backdrop-blur-2xl"
+            className="fixed top-[72px] left-1/2 -translate-x-1/2 z-50 w-[calc(100%-1.5rem)] max-w-sm flex items-center justify-between gap-2.5 px-4 py-3 rounded-3xl bg-[#0b111e]/96 border-2 border-cyan-400/60 shadow-[0_16px_45px_rgba(0,240,255,0.34)] backdrop-blur-2xl"
           >
-            <Timer className="w-4 h-4 text-cyan-400 animate-pulse" />
-            <span className="font-mono font-black text-sm text-white tabular-nums">
-              {formatTimer(restRemaining)}
-            </span>
-            <button
-              type="button"
-              onClick={() => adjustRest(-15)}
-              className="px-2 py-0.5 rounded-full bg-white/10 text-[10px] font-bold text-neutral-300 hover:text-white cursor-pointer"
-            >
-              -15s
-            </button>
-            <button
-              type="button"
-              onClick={() => adjustRest(15)}
-              className="px-2 py-0.5 rounded-full bg-white/10 text-[10px] font-bold text-neutral-300 hover:text-white cursor-pointer"
-            >
-              +15s
-            </button>
-            <button
-              type="button"
-              onClick={skipRest}
-              className="px-2.5 py-0.5 rounded-full bg-cyan-400 text-slate-950 text-[10px] font-black uppercase cursor-pointer"
-            >
-              Saltar
-            </button>
+            <div className="flex items-center gap-2.5 min-w-0">
+              <Timer className="w-6 h-6 text-cyan-400 animate-pulse shrink-0" />
+              <div className="leading-none">
+                <span className="block text-[9px] font-black uppercase tracking-widest text-cyan-300">
+                  Descanso
+                </span>
+                <span className="font-mono font-black text-2xl sm:text-3xl text-white tabular-nums tracking-tight">
+                  {formatTimer(restRemaining)}
+                </span>
+              </div>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => adjustRest(-15)}
+                className="px-2.5 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-bold text-neutral-200 hover:text-white cursor-pointer active:scale-95 transition"
+              >
+                -15s
+              </button>
+              <button
+                type="button"
+                onClick={() => adjustRest(15)}
+                className="px-2.5 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-bold text-neutral-200 hover:text-white cursor-pointer active:scale-95 transition"
+              >
+                +15s
+              </button>
+              <button
+                type="button"
+                onClick={skipRest}
+                className="px-3 py-1.5 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 text-xs font-black uppercase tracking-wide cursor-pointer active:scale-95 transition"
+              >
+                Saltar
+              </button>
+            </div>
           </motion.div>
         )}
       </AnimatePresence>
