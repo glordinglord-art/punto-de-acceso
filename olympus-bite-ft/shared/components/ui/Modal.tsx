@@ -99,8 +99,8 @@ export function Modal({ isOpen, onClose, title, description, children, footer, s
         )}
         
         <div className={cn(
-          "flex-1 overflow-y-auto overscroll-contain custom-scrollbar",
-          !noPadding && "px-4 sm:px-7 pb-6 sm:pb-8 pt-4"
+          "flex-1 min-h-0 overflow-y-auto overscroll-contain custom-scrollbar",
+          !noPadding && "px-4 sm:px-7 pb-8 pt-4"
         )}>
           {children}
         </div>

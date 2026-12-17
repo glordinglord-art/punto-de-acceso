@@ -644,15 +644,17 @@ export function FoodScanner({
 
         {error && <p className="text-xs font-semibold text-rose-400">{error}</p>}
 
-        <Button
-          fullWidth
-          loading={savingManual}
-          onClick={handleSaveManual}
-          size="lg"
-          className="mt-2 min-h-[48px] font-condensed font-black tracking-widest uppercase bg-gradient-to-r from-emerald-500 to-cyan-500 text-white shadow-lg shadow-emerald-500/20"
-        >
-          💾 Guardar comida en el diario
-        </Button>
+        <div className="sticky bottom-0 z-20 -mx-1 px-1 pt-3 pb-[max(0.5rem,env(safe-area-inset-bottom))] bg-gradient-to-t from-[#0e1015] via-[#0e1015]/95 to-transparent">
+          <Button
+            fullWidth
+            loading={savingManual}
+            onClick={handleSaveManual}
+            size="lg"
+            className="min-h-[48px] font-condensed font-black tracking-widest uppercase bg-gradient-to-r from-emerald-500 to-cyan-500 text-white shadow-lg shadow-emerald-500/20"
+          >
+            💾 Guardar comida en el diario
+          </Button>
+        </div>
       </div>
     );
   }
@@ -1355,7 +1357,7 @@ export function FoodScanner({
 
             {error && <p className="text-xs font-semibold text-rose-400">{error}</p>}
 
-            <div className="pt-2 space-y-2">
+            <div className="sticky bottom-0 z-20 -mx-1 px-1 pt-3 pb-[max(0.5rem,env(safe-area-inset-bottom))] bg-gradient-to-t from-[#0e1015] via-[#0e1015]/95 to-transparent space-y-2">
               <Button
                 fullWidth
                 loading={savingFromScan}
@@ -1375,7 +1377,7 @@ export function FoodScanner({
                   setUserDescription("");
                   setScanName("");
                 }}
-                className="w-full py-2.5 text-center text-xs font-bold uppercase tracking-wider text-neutral-400 hover:text-white transition-colors"
+                className="w-full py-2 text-center text-xs font-bold uppercase tracking-wider text-neutral-400 hover:text-white transition-colors"
               >
                 🔄 Escanear otro plato
               </button>
