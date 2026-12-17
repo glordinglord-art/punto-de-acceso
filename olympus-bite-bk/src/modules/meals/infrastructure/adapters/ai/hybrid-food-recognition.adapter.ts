@@ -45,40 +45,51 @@ export class HybridFoodRecognitionAdapter
     const primaryName = isGeminiPrimary ? 'Gemini' : 'MiMo';
     const secondaryName = isGeminiPrimary ? 'MiMo' : 'Gemini';
 
-    // --- Intento 1: Proveedor primario ---
-    try {
-      this.logger.log(
-        `[Intento 1/2] Analizando con ${primaryName} (Primario)...`,
-      );
-      const result = await primary.analyzeImages(imagesBase64, context);
-
-      if (result.confidence > 0) {
-        this.logger.log(`✅ Análisis exitoso con ${primaryName}`);
-        return result;
+    // Hasta 2 rondas completas con backoff corto silencioso ante picos 503/429
+    for (let round = 1; round <= 2; round += 1) {
+      if (round === 2) {
+        const waitMs = 1100 + Math.floor(Math.random() * 500);
+        this.logger.warn(
+          `⏳ Ronda 1 saturada; reintentando silenciosamente en ${waitMs}ms...`,
+        );
+        await new Promise((r) => setTimeout(r, waitMs));
       }
 
-      this.logger.warn(
-        `⚠️ ${primaryName} retornó confianza 0. Intentando respaldo...`,
-      );
-    } catch (error: any) {
-      this.logger.warn(`❌ ${primaryName} falló: ${error?.message || error}`);
-    }
+      // --- Intento 1: Proveedor primario ---
+      try {
+        this.logger.log(
+          `[Ronda ${round} · 1/2] Analizando con ${primaryName} (Primario)...`,
+        );
+        const result = await primary.analyzeImages(imagesBase64, context);
 
-    // --- Intento 2: Proveedor de respaldo ---
-    try {
-      this.logger.log(
-        `[Intento 2/2] Analizando con ${secondaryName} (Respaldo)...`,
-      );
-      const result = await secondary.analyzeImages(imagesBase64, context);
+        if (result.confidence > 0) {
+          this.logger.log(`✅ Análisis exitoso con ${primaryName}`);
+          return result;
+        }
 
-      if (result.confidence > 0) {
-        this.logger.log(`✅ Respaldo exitoso con ${secondaryName}`);
-        return result;
+        this.logger.warn(
+          `⚠️ ${primaryName} retornó confianza 0. Intentando respaldo...`,
+        );
+      } catch (error: any) {
+        this.logger.warn(`❌ ${primaryName} falló: ${error?.message || error}`);
       }
-    } catch (secError: any) {
-      this.logger.error(
-        `❌ ${secondaryName} también falló: ${secError?.message || secError}`,
-      );
+
+      // --- Intento 2: Proveedor de respaldo ---
+      try {
+        this.logger.log(
+          `[Ronda ${round} · 2/2] Analizando con ${secondaryName} (Respaldo)...`,
+        );
+        const result = await secondary.analyzeImages(imagesBase64, context);
+
+        if (result.confidence > 0) {
+          this.logger.log(`✅ Respaldo exitoso con ${secondaryName}`);
+          return result;
+        }
+      } catch (secError: any) {
+        this.logger.error(
+          `❌ ${secondaryName} también falló: ${secError?.message || secError}`,
+        );
+      }
     }
 
     // Antes se devolvia un resultado vacio (0 kcal) que el atleta podia guardar
