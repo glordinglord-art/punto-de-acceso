@@ -107,6 +107,9 @@ export function FoodScanner({
   const [proteinPortion, setProteinPortion] = useState<string | null>(null);
   const [carbPortion, setCarbPortion] = useState<string | null>(null);
   const [fatPortion, setFatPortion] = useState<string | null>(null);
+  const [portionMultiplier, setPortionMultiplier] = useState<0.75 | 1 | 1.25>(1);
+  const [extraFatKcal, setExtraFatKcal] = useState<0 | 45 | 120>(0);
+
   const [voiceTranscript, setVoiceTranscript] = useState("");
   const [freeNotes, setFreeNotes] = useState("");
   const [isListening, setIsListening] = useState(false);
@@ -315,6 +318,8 @@ export function FoodScanner({
         dietaryPreferences: user?.dietaryPreferences || undefined,
       });
       setAnalysis(res.data);
+      setPortionMultiplier(1);
+      setExtraFatKcal(0);
       if (res.data.description) {
         setScanName(res.data.foods.slice(0, 2).join(" + ") || res.data.description.slice(0, 30));
       }
@@ -325,8 +330,23 @@ export function FoodScanner({
     }
   };
 
+  const adjustedNutrition = analysis
+    ? {
+        calories: Math.round(
+          analysis.nutritionalInfo.calories * portionMultiplier + extraFatKcal,
+        ),
+        protein: Math.round(analysis.nutritionalInfo.protein * portionMultiplier),
+        carbs: Math.round(analysis.nutritionalInfo.carbs * portionMultiplier),
+        fat: Math.round(
+          analysis.nutritionalInfo.fat * portionMultiplier + extraFatKcal / 9,
+        ),
+        fiber: Math.round(analysis.nutritionalInfo.fiber * portionMultiplier),
+        sugar: Math.round(analysis.nutritionalInfo.sugar * portionMultiplier),
+      }
+    : null;
+
   const handleSaveFromScan = async () => {
-    if (!analysis) return;
+    if (!analysis || !adjustedNutrition) return;
     setSavingFromScan(true);
     setError("");
     try {
@@ -336,12 +356,12 @@ export function FoodScanner({
         mealType: scanMealType,
         imagesBase64: imagesBase64.length > 0 ? imagesBase64 : undefined,
         foods: analysis.foods,
-        calories: analysis.nutritionalInfo.calories,
-        protein: analysis.nutritionalInfo.protein,
-        carbs: analysis.nutritionalInfo.carbs,
-        fat: analysis.nutritionalInfo.fat,
-        fiber: analysis.nutritionalInfo.fiber,
-        sugar: analysis.nutritionalInfo.sugar,
+        calories: adjustedNutrition.calories,
+        protein: adjustedNutrition.protein,
+        carbs: adjustedNutrition.carbs,
+        fat: adjustedNutrition.fat,
+        fiber: adjustedNutrition.fiber,
+        sugar: adjustedNutrition.sugar,
         recommendation: analysis.recommendation,
         goalRating: analysis.goalRating,
         date: localDateToISO(scanDate),
@@ -874,269 +894,7 @@ export function FoodScanner({
                 )}
               </div>
 
-              {/* Quick shortcut pills (Cocción, Porción, Extras) */}
-              <div className="space-y-2">
-                <div className="flex items-center justify-between px-0.5">
-                  <span className="text-[11px] font-bold font-condensed tracking-wider uppercase text-neutral-400 flex items-center gap-1.5">
-                    <Sliders className="w-3.5 h-3.5 text-cyan-400" />
-                    <span>Atajos rápidos</span>
-                  </span>
-                  {(cookingMethod || oilLevel || proteinPortion || carbPortion || fatPortion || drinkChoice || sauceChoice) && (
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-cyan-400 bg-cyan-500/15 px-2 py-0.5 rounded-full">
-                      Personalizado
-                    </span>
-                  )}
-                </div>
-
-                <div className="grid grid-cols-3 gap-1.5 sm:gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setActiveDrawer(activeDrawer === "cooking" ? null : "cooking")}
-                    className={`flex items-center justify-center gap-1 py-2 px-1.5 rounded-xl border text-[11px] sm:text-xs font-semibold transition-all min-h-[40px] ${
-                      activeDrawer === "cooking"
-                        ? "bg-amber-500 text-white border-amber-500 shadow-md shadow-amber-500/20"
-                        : cookingMethod || oilLevel
-                        ? "bg-amber-500/20 text-amber-300 border-amber-500/40"
-                        : "bg-white/5 text-neutral-300 border-white/10 hover:bg-white/10"
-                    }`}
-                  >
-                    <Flame className="w-3.5 h-3.5 shrink-0 text-amber-400" />
-                    <span className="truncate">Cocción</span>
-                    {(cookingMethod || oilLevel) && <span className="w-1.5 h-1.5 rounded-full bg-amber-400 shrink-0" />}
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setActiveDrawer(activeDrawer === "portions" ? null : "portions")}
-                    className={`flex items-center justify-center gap-1 py-2 px-1.5 rounded-xl border text-[11px] sm:text-xs font-semibold transition-all min-h-[40px] ${
-                      activeDrawer === "portions"
-                        ? "bg-cyan-500 text-white border-cyan-500 shadow-md shadow-cyan-500/20"
-                        : proteinPortion || carbPortion || fatPortion
-                        ? "bg-cyan-500/20 text-cyan-300 border-cyan-500/40"
-                        : "bg-white/5 text-neutral-300 border-white/10 hover:bg-white/10"
-                    }`}
-                  >
-                    <Hand className="w-3.5 h-3.5 shrink-0 text-cyan-400" />
-                    <span className="truncate">Porciones</span>
-                    {(proteinPortion || carbPortion || fatPortion) && <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 shrink-0" />}
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setActiveDrawer(activeDrawer === "drinks" ? null : "drinks")}
-                    className={`flex items-center justify-center gap-1 py-2 px-1.5 rounded-xl border text-[11px] sm:text-xs font-semibold transition-all min-h-[40px] ${
-                      activeDrawer === "drinks"
-                        ? "bg-purple-500 text-white border-purple-500 shadow-md shadow-purple-500/20"
-                        : drinkChoice || sauceChoice
-                        ? "bg-purple-500/20 text-purple-300 border-purple-500/40"
-                        : "bg-white/5 text-neutral-300 border-white/10 hover:bg-white/10"
-                    }`}
-                  >
-                    <Utensils className="w-3.5 h-3.5 shrink-0 text-purple-400" />
-                    <span className="truncate">Bebida/Extra</span>
-                    {(drinkChoice || sauceChoice) && <span className="w-1.5 h-1.5 rounded-full bg-purple-400 shrink-0" />}
-                  </button>
-                </div>
-
-                {/* Drawers */}
-                {activeDrawer === "cooking" && (
-                  <div className="p-3 rounded-2xl bg-white/[0.04] border border-amber-500/30 space-y-2.5 animate-in fade-in duration-200">
-                    <div className="flex items-center justify-between">
-                      <span className="text-[11px] font-bold text-amber-400 uppercase tracking-wider">
-                        Método de cocción
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setActiveDrawer(null)}
-                        className="text-[10px] text-neutral-400 hover:text-white"
-                      >
-                        ✕ Cerrar
-                      </button>
-                    </div>
-                    <div className="flex flex-wrap gap-1.5">
-                      {[
-                        { id: "Sartén / Plancha", icon: "🍳" },
-                        { id: "Airfryer / Horno", icon: "💨" },
-                        { id: "Hervido / Vapor", icon: "💧" },
-                        { id: "Frito / Rebozado", icon: "🍟" },
-                        { id: "Crudo / Fresco", icon: "🥗" },
-                      ].map((item) => (
-                        <button
-                          key={item.id}
-                          type="button"
-                          onClick={() => {
-                            const next = cookingMethod === item.id ? null : item.id;
-                            setCookingMethod(next);
-                            updateCompiledDescription({ cooking: next });
-                          }}
-                          className={`px-2.5 py-1.5 rounded-xl text-xs font-medium transition-all flex items-center gap-1.5 ${
-                            cookingMethod === item.id
-                              ? "bg-amber-500 text-white font-bold shadow-md shadow-amber-500/20"
-                              : "bg-white/5 hover:bg-white/10 text-neutral-300"
-                          }`}
-                        >
-                          <span>{item.icon}</span>
-                          <span>{item.id}</span>
-                        </button>
-                      ))}
-                    </div>
-
-                    <div className="pt-2 border-t border-white/5">
-                      <span className="text-[10px] font-bold text-neutral-400 uppercase tracking-wider block mb-1">
-                        Aceite / Grasa añadida:
-                      </span>
-                      <div className="flex flex-wrap gap-1.5">
-                        {[
-                          { id: "Sin aceite (0 kcal)", label: "🚫 Sin aceite" },
-                          { id: "1 cdta aceite (+45 kcal)", label: "🥄 1 cdta" },
-                          { id: "1 cda aceite (+120 kcal)", label: "🥣 1 cda" },
-                          { id: "Mantequilla (+100 kcal)", label: "🧈 Mantequilla" },
-                        ].map((item) => (
-                          <button
-                            key={item.id}
-                            type="button"
-                            onClick={() => {
-                              const next = oilLevel === item.id ? null : item.id;
-                              setOilLevel(next);
-                              updateCompiledDescription({ oil: next });
-                            }}
-                            className={`px-2 py-1 rounded-xl text-xs font-medium transition-all ${
-                              oilLevel === item.id
-                                ? "bg-amber-500 text-white font-bold shadow-md shadow-amber-500/20"
-                                : "bg-white/5 hover:bg-white/10 text-neutral-300"
-                            }`}
-                          >
-                            {item.label}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  </div>
-                )}
-
-                {activeDrawer === "portions" && (
-                  <div className="p-3 rounded-2xl bg-white/[0.04] border border-cyan-500/30 space-y-2.5 animate-in fade-in duration-200">
-                    <div className="flex items-center justify-between">
-                      <span className="text-[11px] font-bold text-cyan-400 uppercase tracking-wider">
-                        Porciones visuales
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setActiveDrawer(null)}
-                        className="text-[10px] text-neutral-400 hover:text-white"
-                      >
-                        ✕ Cerrar
-                      </button>
-                    </div>
-
-                    <div>
-                      <span className="text-[10px] font-bold text-neutral-400 uppercase tracking-wider block mb-1">
-                        🥩 Proteína (Palma):
-                      </span>
-                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
-                        {[
-                          { id: "½ Palma (~75g)", label: "½ Palma" },
-                          { id: "1 Palma (~140g)", label: "1 Palma" },
-                          { id: "1.5 Palmas (~200g)", label: "1.5 Palmas" },
-                          { id: "2 Palmas (~280g)", label: "2 Palmas" },
-                        ].map((item) => (
-                          <button
-                            key={item.id}
-                            type="button"
-                            onClick={() => {
-                              const next = proteinPortion === item.id ? null : item.id;
-                              setProteinPortion(next);
-                              updateCompiledDescription({ protein: next });
-                            }}
-                            className={`py-1.5 px-2 rounded-xl text-xs text-center font-medium transition-all ${
-                              proteinPortion === item.id
-                                ? "bg-cyan-500 text-white font-bold shadow-md shadow-cyan-500/20"
-                                : "bg-white/5 hover:bg-white/10 text-neutral-300"
-                            }`}
-                          >
-                            {item.label}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-
-                    <div>
-                      <span className="text-[10px] font-bold text-neutral-400 uppercase tracking-wider block mb-1">
-                        🍚 Carbohidrato (Puño):
-                      </span>
-                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
-                        {[
-                          { id: "½ Puño (~90g)", label: "½ Puño" },
-                          { id: "1 Puño (~160g)", label: "1 Puño" },
-                          { id: "2 Puños (~320g)", label: "2 Puños" },
-                          { id: "Cero carbohidratos", label: "🚫 Cero Carbos" },
-                        ].map((item) => (
-                          <button
-                            key={item.id}
-                            type="button"
-                            onClick={() => {
-                              const next = carbPortion === item.id ? null : item.id;
-                              setCarbPortion(next);
-                              updateCompiledDescription({ carbs: next });
-                            }}
-                            className={`py-1.5 px-2 rounded-xl text-xs text-center font-medium transition-all ${
-                              carbPortion === item.id
-                                ? "bg-emerald-500 text-white font-bold shadow-md shadow-emerald-500/20"
-                                : "bg-white/5 hover:bg-white/10 text-neutral-300"
-                            }`}
-                          >
-                            {item.label}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  </div>
-                )}
-
-                {activeDrawer === "drinks" && (
-                  <div className="p-3 rounded-2xl bg-white/[0.04] border border-purple-500/30 space-y-2.5 animate-in fade-in duration-200">
-                    <div className="flex items-center justify-between">
-                      <span className="text-[11px] font-bold text-purple-400 uppercase tracking-wider">
-                        Bebida y acompañamientos
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setActiveDrawer(null)}
-                        className="text-[10px] text-neutral-400 hover:text-white"
-                      >
-                        ✕ Cerrar
-                      </button>
-                    </div>
-
-                    <div className="flex flex-wrap gap-1.5">
-                      {[
-                        { id: "Agua / Té (0 kcal)", label: "💧 Agua" },
-                        { id: "Gaseosa Zero (0 kcal)", label: "🥤 Gaseosa Zero" },
-                        { id: "Jugo natural (+90 kcal)", label: "🧃 Jugo" },
-                        { id: "Cerveza (+150 kcal)", label: "🍺 Cerveza" },
-                      ].map((item) => (
-                        <button
-                          key={item.id}
-                          type="button"
-                          onClick={() => {
-                            const next = drinkChoice === item.id ? null : item.id;
-                            setDrinkChoice(next);
-                            updateCompiledDescription({ drink: next });
-                          }}
-                          className={`px-2.5 py-1.5 rounded-xl text-xs font-medium transition-all ${
-                            drinkChoice === item.id
-                              ? "bg-purple-500 text-white font-bold shadow-md shadow-purple-500/20"
-                              : "bg-white/5 hover:bg-white/10 text-neutral-300"
-                          }`}
-                        >
-                          {item.label}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
               </div>
-            </div>
           )}
 
           {/* Meal type selector and Analyze button */}
@@ -1245,33 +1003,87 @@ export function FoodScanner({
             <div className="grid grid-cols-3 sm:grid-cols-5 gap-2 mb-4">
               <div className="text-center p-2.5 bg-black/30 rounded-xl border border-white/5">
                 <p className="text-base sm:text-lg font-black font-mono text-cyan-300">
-                  {analysis.nutritionalInfo.protein}g
+                  {adjustedNutrition?.protein ?? analysis.nutritionalInfo.protein}g
                 </p>
                 <p className="text-[10px] font-bold uppercase tracking-wider text-neutral-400 mt-0.5">Proteína</p>
               </div>
               <div className="text-center p-2.5 bg-black/30 rounded-xl border border-white/5">
                 <p className="text-base sm:text-lg font-black font-mono text-amber-300">
-                  {analysis.nutritionalInfo.carbs}g
+                  {adjustedNutrition?.carbs ?? analysis.nutritionalInfo.carbs}g
                 </p>
                 <p className="text-[10px] font-bold uppercase tracking-wider text-neutral-400 mt-0.5">Carbos</p>
               </div>
               <div className="text-center p-2.5 bg-black/30 rounded-xl border border-white/5">
                 <p className="text-base sm:text-lg font-black font-mono text-rose-300">
-                  {analysis.nutritionalInfo.fat}g
+                  {adjustedNutrition?.fat ?? analysis.nutritionalInfo.fat}g
                 </p>
                 <p className="text-[10px] font-bold uppercase tracking-wider text-neutral-400 mt-0.5">Grasas</p>
               </div>
               <div className="text-center p-2.5 bg-black/30 rounded-xl border border-white/5">
                 <p className="text-base sm:text-lg font-black font-mono text-emerald-300">
-                  {analysis.nutritionalInfo.fiber}g
+                  {adjustedNutrition?.fiber ?? analysis.nutritionalInfo.fiber}g
                 </p>
                 <p className="text-[10px] font-bold uppercase tracking-wider text-neutral-400 mt-0.5">Fibra</p>
               </div>
               <div className="text-center p-2.5 bg-black/30 rounded-xl border border-white/5 col-span-2 sm:col-span-1">
                 <p className="text-base sm:text-lg font-black font-mono text-purple-300">
-                  {analysis.nutritionalInfo.sugar}g
+                  {adjustedNutrition?.sugar ?? analysis.nutritionalInfo.sugar}g
                 </p>
                 <p className="text-[10px] font-bold uppercase tracking-wider text-neutral-400 mt-0.5">Azúcar</p>
+              </div>
+            </div>
+
+            {/* 1-Tap Post-Scan Precision Calibration (0 extra tokens) */}
+            <div className="mb-4 pt-3 border-t border-white/10 space-y-2.5">
+              <div className="flex items-center justify-between">
+                <span className="text-[10px] font-black uppercase tracking-wider text-cyan-300">
+                  ⚡ Ajuste rápido de porción ({adjustedNutrition?.calories ?? analysis.nutritionalInfo.calories} kcal)
+                </span>
+              </div>
+              <div className="grid grid-cols-3 gap-1.5">
+                {(
+                  [
+                    { val: 0.75, label: "Pequeña", sub: "-25%" },
+                    { val: 1, label: "Normal", sub: "100%" },
+                    { val: 1.25, label: "Grande", sub: "+25%" },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.val}
+                    type="button"
+                    onClick={() => setPortionMultiplier(opt.val)}
+                    className={`rounded-xl border px-2 py-2 text-center transition-all cursor-pointer active:scale-95 ${
+                      portionMultiplier === opt.val
+                        ? "bg-cyan-500/20 border-cyan-400 text-cyan-200 font-black"
+                        : "bg-white/5 border-white/10 text-neutral-400 hover:text-white"
+                    }`}
+                  >
+                    <span className="block text-xs">{opt.label}</span>
+                    <span className="block text-[10px] opacity-75">{opt.sub}</span>
+                  </button>
+                ))}
+              </div>
+              <div className="grid grid-cols-3 gap-1.5">
+                {(
+                  [
+                    { val: 0, label: "Sin aceite extra" },
+                    { val: 45, label: "+1 cdita (+45)" },
+                    { val: 120, label: "+1 cda (+120)" },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.val}
+                    type="button"
+                    onClick={() => setExtraFatKcal(opt.val)}
+                    className={`rounded-xl border px-2 py-1.5 text-[11px] font-bold transition-all cursor-pointer active:scale-95 ${
+                      extraFatKcal === opt.val
+                        ? "bg-amber-500/20 border-amber-400 text-amber-200"
+                        : "bg-white/5 border-white/10 text-neutral-400 hover:text-white"
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
               </div>
             </div>
 
