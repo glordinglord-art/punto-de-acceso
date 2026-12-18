@@ -75,11 +75,10 @@ export interface GeneratedReply {
  * errores de formato y de criterio cometian.
  */
 const GEMINI_MODELS = [
-  'gemini-3.6-flash',
-  'gemini-3.5-flash',
-  'gemini-3.5-flash-lite',
-  'gemini-3.1-flash-lite',
   'gemini-2.5-flash',
+  'gemini-3.5-flash',
+  'gemini-3.6-flash',
+  'gemini-3.5-flash-lite',
   'gemini-2.5-flash-lite',
 ];
 
@@ -102,8 +101,8 @@ const MIMO_MODELS = [
 ];
 
 const TOTAL_BUDGET_MS = 90_000;
-const MAX_ATTEMPT_MS = 45_000;
-const MIN_ATTEMPT_MS = 8_000;
+const MAX_ATTEMPT_MS = 20_000;
+const MIN_ATTEMPT_MS = 6_000;
 const HISTORY_MESSAGES = 14;
 const HISTORY_MESSAGE_MAX_CHARS = 8_000;
 const MAX_CONCURRENT_AI_CALLS = 10;
